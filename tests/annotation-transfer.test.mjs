@@ -182,3 +182,34 @@ test('zoom preview size derives from source area and magnification', () => {
 
   assert.deepEqual(plain(size), { w: 160, h: 100 });
 });
+
+test('page heading uses system font by default and configurable sizes in canvas export', () => {
+  const app = loadAnnotatorApp();
+  app.page = {
+    title: 'Feature overview',
+    subtitle: 'Reusable notes',
+    titleSize: 64,
+    subtitleSize: 28
+  };
+
+  const fonts = [];
+  const ctx = {
+    save() {},
+    restore() {},
+    set fillStyle(value) {},
+    set textBaseline(value) {},
+    set font(value) { fonts.push(value); },
+    measureText(text) {
+      return { width: String(text).length * 8 };
+    },
+    fillText() {}
+  };
+
+  app.drawHeading(ctx);
+
+  assert.equal(fonts.length, 2);
+  assert.match(fonts[0], /^700 64px/);
+  assert.match(fonts[0], /system-ui/);
+  assert.match(fonts[1], /^400 28px/);
+  assert.match(fonts[1], /system-ui/);
+});

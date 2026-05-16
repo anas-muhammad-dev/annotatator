@@ -186,7 +186,10 @@
         screenshot: { x: 240, y: 230, w: 820, h: 460 },
         page: {
           title: 'Courses page: What’s inside',
-          subtitle: 'Semua yang kamu butuhkan untuk menjelaskan fitur utama dalam satu gambar.'
+          subtitle: 'Semua yang kamu butuhkan untuk menjelaskan fitur utama dalam satu gambar.',
+          fontFamily: 'system',
+          titleSize: 54,
+          subtitleSize: 24
         },
         annotations: [],
         zoomCallouts: [],
@@ -218,6 +221,13 @@
           white: { name: 'White', bg: '#ffffff', border: '#d8dee8', text: '#111827', muted: '#334155', badge: '#111827', badgeText: '#ffffff', shadow: 'rgba(15, 23, 42, 0.12)' },
           dark: { name: 'Dark', bg: '#202020', border: '#3b3b3b', text: '#ffffff', muted: '#e5e7eb', badge: '#ffffff', badgeText: '#111827', shadow: 'rgba(0, 0, 0, 0.22)' },
           blue: { name: 'Blue', bg: '#eef6ff', border: '#73a9d9', text: '#0f172a', muted: '#1e3a5f', badge: '#0f172a', badgeText: '#ffffff', shadow: 'rgba(14, 63, 109, 0.14)' }
+        },
+        pageFontStacks: {
+          system: 'ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          serif: 'ui-serif, Georgia, Cambria, "Times New Roman", Times, serif',
+          sans: 'Arial, Helvetica, sans-serif',
+          mono: '"SFMono-Regular", Consolas, "Liberation Mono", monospace',
+          georgia: 'Georgia, "Times New Roman", serif'
         },
 
         init() {
@@ -917,6 +927,36 @@
           return `left:${this.screenshot.x}px;top:${top}px;width:${Math.max(300, this.screenshot.w)}px;`;
         },
 
+        headingTitleCss() {
+          return [
+            `font-family:${this.pageFontStack()}`,
+            `font-size:${this.pageTitleSize()}px`,
+            'line-height:1.05',
+            'letter-spacing:0'
+          ].join(';');
+        },
+
+        headingSubtitleCss() {
+          return [
+            `font-family:${this.pageFontStack()}`,
+            `font-size:${this.pageSubtitleSize()}px`,
+            'line-height:1.35',
+            'letter-spacing:0'
+          ].join(';');
+        },
+
+        pageFontStack() {
+          return this.pageFontStacks[this.page.fontFamily] || this.pageFontStacks.system;
+        },
+
+        pageTitleSize() {
+          return this.clamp(Number(this.page.titleSize) || 54, 24, 96);
+        },
+
+        pageSubtitleSize() {
+          return this.clamp(Number(this.page.subtitleSize) || 24, 12, 48);
+        },
+
         noteCss(item) {
           const s = this.styleFor(item);
           const selected = !this.exporting && item.id === this.selectedId ? 'outline: 3px solid rgba(59,130,246,.35); outline-offset: 4px;' : '';
@@ -1151,16 +1191,21 @@
           const x = this.screenshot.x;
           let y = Math.max(42, this.screenshot.y - 154);
           const maxWidth = Math.max(300, this.screenshot.w);
+          const fontStack = this.pageFontStack();
+          const titleSize = this.pageTitleSize();
+          const subtitleSize = this.pageSubtitleSize();
+          const titleLineHeight = Math.round(titleSize * 1.12);
+          const subtitleLineHeight = Math.round(subtitleSize * 1.35);
 
           if (this.page.title) {
             ctx.save();
             ctx.fillStyle = '#111827';
-            ctx.font = '700 54px Georgia, "Times New Roman", serif';
+            ctx.font = `700 ${titleSize}px ${fontStack}`;
             ctx.textBaseline = 'top';
             const lines = this.wrapLines(ctx, this.page.title, maxWidth, 2);
             lines.forEach((line) => {
               ctx.fillText(line, x, y);
-              y += 60;
+              y += titleLineHeight;
             });
             ctx.restore();
           }
@@ -1168,13 +1213,13 @@
           if (this.page.subtitle) {
             ctx.save();
             ctx.fillStyle = '#475569';
-            ctx.font = '400 24px Arial, Helvetica, sans-serif';
+            ctx.font = `400 ${subtitleSize}px ${fontStack}`;
             ctx.textBaseline = 'top';
             y += this.page.title ? 8 : 0;
             const lines = this.wrapLines(ctx, this.page.subtitle, Math.min(maxWidth, 920), 3);
             lines.forEach((line) => {
               ctx.fillText(line, x, y);
-              y += 32;
+              y += subtitleLineHeight;
             });
             ctx.restore();
           }
@@ -1539,6 +1584,26 @@
             <span class="text-xs font-medium text-slate-500">Subtitle</span>
             <textarea x-model="page.subtitle" rows="2" class="w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900"></textarea>
           </label>
+          <label class="block space-y-1.5">
+            <span class="text-xs font-medium text-slate-500">Font</span>
+            <select x-model="page.fontFamily" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              <option value="system">System</option>
+              <option value="serif">Serif</option>
+              <option value="sans">Sans</option>
+              <option value="mono">Mono</option>
+              <option value="georgia">Georgia</option>
+            </select>
+          </label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Title size</span>
+              <input x-model.number="page.titleSize" type="number" min="24" max="96" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Subtitle size</span>
+              <input x-model.number="page.subtitleSize" type="number" min="12" max="48" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+          </div>
         </section>
 
         <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
@@ -1640,8 +1705,8 @@
             @click="handleArtboardClick($event)">
 
             <div class="absolute z-10" :style="headingPreviewStyle()">
-              <div class="font-serif text-[54px] font-bold leading-[1.05] tracking-tight text-slate-950" x-text="page.title"></div>
-              <div class="mt-3 max-w-[900px] text-[24px] leading-[1.35] text-slate-600" x-text="page.subtitle"></div>
+              <div class="font-bold text-slate-950" :style="headingTitleCss()" x-text="page.title"></div>
+              <div class="mt-3 max-w-[900px] text-slate-600" :style="headingSubtitleCss()" x-text="page.subtitle"></div>
             </div>
 
             <template x-if="!image">
