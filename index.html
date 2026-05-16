@@ -7,7 +7,7 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     (function () {
-      const VERSION = 1;
+      const VERSION = 2;
       const TYPE = 'screenshot-annotator-annotations';
       const SAFE_TEXT_FIELDS = ['title', 'body', 'style', 'connector', 'markerStyle'];
       const SAFE_NUMBER_FIELDS = ['number', 'boxW', 'boxH', 'titleSize', 'bodySize', 'badgeSize'];
@@ -37,6 +37,13 @@
         };
       }
 
+      function normalizeSize(w, h, screenshot) {
+        return {
+          w: round(toNumber(w) / Math.max(1, toNumber(screenshot.w, 1))),
+          h: round(toNumber(h) / Math.max(1, toNumber(screenshot.h, 1)))
+        };
+      }
+
       function sanitizeAnnotationForExport(item, screenshot) {
         const annotation = {};
         SAFE_TEXT_FIELDS.forEach((field) => {
@@ -52,6 +59,17 @@
           h: toNumber(item?.boxH, 132)
         };
         return annotation;
+      }
+
+      function sanitizeZoomCalloutForExport(item, screenshot) {
+        return {
+          source: {
+            ...normalizePoint(item?.sourceX, item?.sourceY, screenshot),
+            ...normalizeSize(item?.sourceW, item?.sourceH, screenshot)
+          },
+          preview: normalizePoint(item?.previewX, item?.previewY, screenshot),
+          magnification: toNumber(item?.magnification, 2)
+        };
       }
 
       function createExportPayload(state) {
@@ -74,6 +92,9 @@
           settings: cloneTextMap(state?.settings),
           annotations: Array.isArray(state?.annotations)
             ? state.annotations.map((item) => sanitizeAnnotationForExport(item, screenshot))
+            : [],
+          zoomCallouts: Array.isArray(state?.zoomCallouts)
+            ? state.zoomCallouts.map((item) => sanitizeZoomCalloutForExport(item, screenshot))
             : []
         };
       }
@@ -110,9 +131,30 @@
         };
       }
 
+      function sanitizeImportedZoomCallout(item, context) {
+        const source = denormalizePoint(item?.source, context.screenshot);
+        const preview = denormalizePoint(item?.preview, context.screenshot);
+        const sourceW = item?.source?.w == null
+          ? toNumber(item?.sourceW, 32)
+          : toNumber(item.source.w, 0) * Math.max(1, toNumber(context.screenshot.w, 1));
+        const sourceH = item?.source?.h == null
+          ? toNumber(item?.sourceH, 32)
+          : toNumber(item.source.h, 0) * Math.max(1, toNumber(context.screenshot.h, 1));
+        return {
+          id: context.makeId(),
+          sourceX: round(source.x),
+          sourceY: round(source.y),
+          sourceW: round(sourceW),
+          sourceH: round(sourceH),
+          previewX: round(preview.x),
+          previewY: round(preview.y),
+          magnification: toNumber(item?.magnification, 2)
+        };
+      }
+
       function importPayload(payload, context) {
         if (!payload || typeof payload !== 'object') throw new Error('Annotation file is not valid JSON.');
-        if (payload.version !== VERSION) throw new Error('Annotation file version is not supported.');
+        if (![1, VERSION].includes(payload.version)) throw new Error('Annotation file version is not supported.');
         if (!Array.isArray(payload.annotations)) throw new Error('Annotation file has no annotations.');
         if (!context?.screenshot || !context?.makeId) throw new Error('Import needs a loaded screenshot.');
 
@@ -120,7 +162,10 @@
           page: cloneTextMap(payload.page),
           artboard: cloneTextMap(payload.artboard),
           settings: cloneTextMap(payload.settings),
-          annotations: payload.annotations.map((item) => sanitizeImportedAnnotation(item, context))
+          annotations: payload.annotations.map((item) => sanitizeImportedAnnotation(item, context)),
+          zoomCallouts: Array.isArray(payload.zoomCallouts)
+            ? payload.zoomCallouts.map((item) => sanitizeImportedZoomCallout(item, context))
+            : []
         };
       }
 
@@ -144,8 +189,12 @@
           subtitle: 'Semua yang kamu butuhkan untuk menjelaskan fitur utama dalam satu gambar.'
         },
         annotations: [],
+        zoomCallouts: [],
         selectedId: null,
+        selectedKind: null,
         placing: false,
+        placingZoom: false,
+        zoomDraft: null,
         drag: null,
         dragOver: false,
         exporting: false,
@@ -161,7 +210,8 @@
           defaultTitleSize: 18,
           defaultBodySize: 15,
           defaultMarkerStyle: 'dot',
-          defaultConnector: 'elbow'
+          defaultConnector: 'elbow',
+          defaultZoomMagnification: 2
         },
         styles: {
           cream: { name: 'Cream', bg: '#fff3df', border: '#b98545', text: '#171717', muted: '#2f2f2f', badge: '#171717', badgeText: '#ffffff', shadow: 'rgba(24, 16, 6, 0.14)' },
@@ -182,7 +232,16 @@
         },
 
         get selectedItem() {
+          if (this.selectedKind === 'zoomCallout') return this.selectedZoomCallout;
+          return this.selectedAnnotation;
+        },
+
+        get selectedAnnotation() {
           return this.annotations.find((item) => item.id === this.selectedId) || null;
+        },
+
+        get selectedZoomCallout() {
+          return this.zoomCallouts.find((item) => item.id === this.selectedId) || null;
         },
 
         get canExport() {
@@ -190,7 +249,7 @@
         },
 
         get canExportAnnotations() {
-          return Boolean(this.image && this.annotations.length);
+          return Boolean(this.image && (this.annotations.length || this.zoomCallouts.length));
         },
 
         get canImportAnnotations() {
@@ -237,8 +296,12 @@
               this.artboard.w = img.naturalWidth + this.screenshot.x * 2;
               this.artboard.h = img.naturalHeight + this.screenshot.y * 2;
               this.annotations = [];
+              this.zoomCallouts = [];
               this.selectedId = null;
+              this.selectedKind = null;
               this.placing = false;
+              this.placingZoom = false;
+              this.zoomDraft = null;
               this.status = 'Screenshot loaded. Click “Place annotation”, then click a feature in the screenshot.';
               this.$nextTick(() => this.fitToScreen());
             };
@@ -271,6 +334,13 @@
             item.markerX = this.clamp(item.markerX + dx, this.screenshot.x, this.screenshot.x + this.screenshot.w);
             item.markerY = this.clamp(item.markerY + dy, this.screenshot.y, this.screenshot.y + this.screenshot.h);
           });
+          this.zoomCallouts.forEach((item) => {
+            const size = this.zoomPreviewSize(item);
+            item.sourceX = this.clamp(item.sourceX + dx, this.screenshot.x, this.screenshot.x + this.screenshot.w - item.sourceW);
+            item.sourceY = this.clamp(item.sourceY + dy, this.screenshot.y, this.screenshot.y + this.screenshot.h - item.sourceH);
+            item.previewX = this.clamp(item.previewX + dx, 8, Math.max(8, this.artboard.w - size.w - 8));
+            item.previewY = this.clamp(item.previewY + dy, 8, Math.max(8, this.artboard.h - size.h - 8));
+          });
           this.$nextTick(() => this.fitToScreen());
         },
 
@@ -288,7 +358,20 @@
             return;
           }
           this.placing = true;
+          this.placingZoom = false;
+          this.zoomDraft = null;
           this.status = 'Click the exact feature in the screenshot. A note will appear nearby.';
+        },
+
+        startPlacingZoom() {
+          if (!this.image) {
+            this.status = 'Upload a screenshot first.';
+            return;
+          }
+          this.placing = false;
+          this.placingZoom = true;
+          this.zoomDraft = null;
+          this.status = 'Drag over the screenshot area to create a zoom callout.';
         },
 
         addAnnotation() {
@@ -333,7 +416,9 @@
 
           this.annotations.push(item);
           this.selectedId = item.id;
+          this.selectedKind = 'annotation';
           this.placing = false;
+          this.placingZoom = false;
           this.status = 'Drag the note, drag the marker, or edit the selected annotation in the sidebar.';
         },
 
@@ -345,13 +430,117 @@
           this.addAnnotationAt(x, y);
         },
 
+        handleArtboardPointerDown(event) {
+          if (!this.placingZoom || !this.image || event.button !== 0) return;
+          const p = this.pointerToArtboard(event);
+          if (!this.pointInScreenshot(p)) {
+            this.status = 'Start the zoom callout inside the screenshot.';
+            return;
+          }
+          event.preventDefault();
+          const start = this.clampPointToScreenshot(p);
+          this.zoomDraft = {
+            startX: start.x,
+            startY: start.y,
+            sourceX: start.x,
+            sourceY: start.y,
+            sourceW: 0,
+            sourceH: 0
+          };
+        },
+
+        updateZoomDraft(event) {
+          if (!this.zoomDraft) return;
+          const p = this.clampPointToScreenshot(this.pointerToArtboard(event));
+          const x1 = Math.min(this.zoomDraft.startX, p.x);
+          const y1 = Math.min(this.zoomDraft.startY, p.y);
+          const x2 = Math.max(this.zoomDraft.startX, p.x);
+          const y2 = Math.max(this.zoomDraft.startY, p.y);
+          this.zoomDraft.sourceX = x1;
+          this.zoomDraft.sourceY = y1;
+          this.zoomDraft.sourceW = x2 - x1;
+          this.zoomDraft.sourceH = y2 - y1;
+        },
+
+        finishZoomDraft() {
+          const draft = this.zoomDraft;
+          if (!draft) return;
+          this.zoomDraft = null;
+
+          if (draft.sourceW < 32 || draft.sourceH < 32) {
+            this.status = 'Drag at least a 32px by 32px source area for a zoom callout.';
+            return;
+          }
+
+          this.addZoomCalloutFromSource(draft);
+        },
+
+        addZoomCalloutFromSource(source) {
+          const magnification = this.clampMagnification(this.settings.defaultZoomMagnification);
+          const size = {
+            w: source.sourceW * magnification,
+            h: source.sourceH * magnification
+          };
+          const sourceCenterX = source.sourceX + source.sourceW / 2;
+          const placeOnRight = sourceCenterX < this.screenshot.x + this.screenshot.w / 2;
+          let previewX = placeOnRight ? source.sourceX + source.sourceW + 48 : source.sourceX - size.w - 48;
+          let previewY = source.sourceY + source.sourceH / 2 - size.h / 2;
+
+          previewX = this.clamp(previewX, 8, Math.max(8, this.artboard.w - size.w - 8));
+          previewY = this.clamp(previewY, 8, Math.max(8, this.artboard.h - size.h - 8));
+
+          const item = {
+            id: this.makeId(),
+            sourceX: source.sourceX,
+            sourceY: source.sourceY,
+            sourceW: source.sourceW,
+            sourceH: source.sourceH,
+            previewX,
+            previewY,
+            magnification
+          };
+
+          this.zoomCallouts.push(item);
+          this.selectedId = item.id;
+          this.selectedKind = 'zoomCallout';
+          this.placingZoom = false;
+          this.status = 'Drag the zoom preview, adjust its source area, or edit magnification in the sidebar.';
+        },
+
         selectAnnotation(id) {
           this.selectedId = id;
+          this.selectedKind = 'annotation';
+          this.placingZoom = false;
+          this.zoomDraft = null;
           this.placing = false;
         },
 
+        selectZoomCallout(id) {
+          this.selectedId = id;
+          this.selectedKind = 'zoomCallout';
+          this.placing = false;
+          this.placingZoom = false;
+          this.zoomDraft = null;
+        },
+
         duplicateSelected() {
-          const source = this.selectedItem;
+          if (this.selectedKind === 'zoomCallout') {
+            const source = this.selectedZoomCallout;
+            if (!source) return;
+            const copy = JSON.parse(JSON.stringify(source));
+            const size = this.zoomPreviewSize(copy);
+            copy.id = this.makeId();
+            copy.sourceX = this.clamp(copy.sourceX + 24, this.screenshot.x, this.screenshot.x + this.screenshot.w - copy.sourceW);
+            copy.sourceY = this.clamp(copy.sourceY + 24, this.screenshot.y, this.screenshot.y + this.screenshot.h - copy.sourceH);
+            copy.previewX = this.clamp(copy.previewX + 32, 8, Math.max(8, this.artboard.w - size.w - 8));
+            copy.previewY = this.clamp(copy.previewY + 32, 8, Math.max(8, this.artboard.h - size.h - 8));
+            this.zoomCallouts.push(copy);
+            this.selectedId = copy.id;
+            this.selectedKind = 'zoomCallout';
+            return;
+          }
+
+          const source = this.selectedAnnotation;
           if (!source) return;
           const copy = JSON.parse(JSON.stringify(source));
           copy.id = this.makeId();
@@ -362,24 +551,35 @@
           copy.markerY = this.clamp(copy.markerY + 24, this.screenshot.y, this.screenshot.y + this.screenshot.h);
           this.annotations.push(copy);
           this.selectedId = copy.id;
+          this.selectedKind = 'annotation';
         },
 
         deleteSelected() {
           if (!this.selectedItem) return;
+          if (this.selectedKind === 'zoomCallout') {
+            this.zoomCallouts = this.zoomCallouts.filter((item) => item.id !== this.selectedId);
+            const next = this.zoomCallouts.at(-1) || this.annotations.at(-1) || null;
+            this.selectedId = next?.id || null;
+            this.selectedKind = next ? (this.zoomCallouts.includes(next) ? 'zoomCallout' : 'annotation') : null;
+            return;
+          }
+
           this.annotations = this.annotations.filter((item) => item.id !== this.selectedId);
-          this.selectedId = this.annotations.at(-1)?.id || null;
+          const next = this.annotations.at(-1) || this.zoomCallouts.at(-1) || null;
+          this.selectedId = next?.id || null;
+          this.selectedKind = next ? (this.annotations.includes(next) ? 'annotation' : 'zoomCallout') : null;
         },
 
         exportAnnotationsJson() {
           if (!this.canExportAnnotations) {
-            this.status = 'Add at least one annotation before exporting JSON.';
+            this.status = 'Add at least one annotation or zoom callout before exporting JSON.';
             return;
           }
 
           const payload = window.annotationTransfer.createExportPayload(this);
           const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
           this.downloadNamedBlob(blob, `${this.cleanDownloadBaseName()}-annotations.json`);
-          this.status = 'Exported annotation JSON. Load another image, then import this file to reuse the callouts.';
+          this.status = 'Exported JSON. Load another image, then import this file to reuse annotations and zoom callouts.';
         },
 
         triggerImportAnnotations() {
@@ -426,7 +626,8 @@
               'defaultTitleSize',
               'defaultBodySize',
               'defaultMarkerStyle',
-              'defaultConnector'
+              'defaultConnector',
+              'defaultZoomMagnification'
             ];
             settingsToImport.forEach((key) => {
               if (Object.prototype.hasOwnProperty.call(imported.settings, key)) {
@@ -441,10 +642,15 @@
               markerX: this.clamp(item.markerX, this.screenshot.x, this.screenshot.x + this.screenshot.w),
               markerY: this.clamp(item.markerY, this.screenshot.y, this.screenshot.y + this.screenshot.h)
             }));
-            this.selectedId = this.annotations[0]?.id || null;
+            this.zoomCallouts = imported.zoomCallouts.map((item) => this.normalizeZoomCallout(item));
+            const first = this.annotations[0] || this.zoomCallouts[0] || null;
+            this.selectedId = first?.id || null;
+            this.selectedKind = first ? (this.annotations.includes(first) ? 'annotation' : 'zoomCallout') : null;
             this.placing = false;
+            this.placingZoom = false;
+            this.zoomDraft = null;
             this.drag = null;
-            this.status = `Imported ${this.annotations.length} annotation${this.annotations.length === 1 ? '' : 's'} onto the current screenshot.`;
+            this.status = `Imported ${this.annotations.length} annotation${this.annotations.length === 1 ? '' : 's'} and ${this.zoomCallouts.length} zoom callout${this.zoomCallouts.length === 1 ? '' : 's'} onto the current screenshot.`;
           } catch (error) {
             console.error(error);
             this.status = 'Import failed. Choose an annotation JSON file exported from this tool.';
@@ -455,7 +661,10 @@
           if (!item) return;
           event.preventDefault();
           this.selectedId = item.id;
+          this.selectedKind = 'annotation';
           this.placing = false;
+          this.placingZoom = false;
+          this.zoomDraft = null;
           const p = this.pointerToArtboard(event);
 
           if (type === 'box') {
@@ -473,11 +682,70 @@
           this.drag = { type: 'resize', id: item.id, startX: p.x, startY: p.y, w: item.boxW, h: item.boxH };
         },
 
+        startZoomPreviewDrag(event, item) {
+          if (!item) return;
+          event.preventDefault();
+          this.selectZoomCallout(item.id);
+          const p = this.pointerToArtboard(event);
+          this.drag = { type: 'zoom-preview', id: item.id, dx: p.x - item.previewX, dy: p.y - item.previewY };
+        },
+
+        startZoomSourceDrag(event, item) {
+          if (!item) return;
+          event.preventDefault();
+          this.selectZoomCallout(item.id);
+          const p = this.pointerToArtboard(event);
+          this.drag = { type: 'zoom-source', id: item.id, dx: p.x - item.sourceX, dy: p.y - item.sourceY };
+        },
+
+        startZoomSourceResize(event, item) {
+          if (!item) return;
+          event.preventDefault();
+          this.selectZoomCallout(item.id);
+          const p = this.pointerToArtboard(event);
+          this.drag = {
+            type: 'zoom-source-resize',
+            id: item.id,
+            startX: p.x,
+            startY: p.y,
+            sourceW: item.sourceW,
+            sourceH: item.sourceH
+          };
+        },
+
         moveDrag(event) {
+          if (this.zoomDraft) {
+            this.updateZoomDraft(event);
+            return;
+          }
           if (!this.drag) return;
+          const p = this.pointerToArtboard(event);
+
+          if (this.drag.type.startsWith('zoom-')) {
+            const item = this.zoomCallouts.find((entry) => entry.id === this.drag.id);
+            if (!item) return;
+
+            if (this.drag.type === 'zoom-preview') {
+              const size = this.zoomPreviewSize(item);
+              item.previewX = this.clamp(p.x - this.drag.dx, 8, Math.max(8, this.artboard.w - size.w - 8));
+              item.previewY = this.clamp(p.y - this.drag.dy, 8, Math.max(8, this.artboard.h - size.h - 8));
+            }
+
+            if (this.drag.type === 'zoom-source') {
+              item.sourceX = this.clamp(p.x - this.drag.dx, this.screenshot.x, this.screenshot.x + this.screenshot.w - item.sourceW);
+              item.sourceY = this.clamp(p.y - this.drag.dy, this.screenshot.y, this.screenshot.y + this.screenshot.h - item.sourceH);
+            }
+
+            if (this.drag.type === 'zoom-source-resize') {
+              item.sourceW = this.clamp(this.drag.sourceW + (p.x - this.drag.startX), 32, this.screenshot.x + this.screenshot.w - item.sourceX);
+              item.sourceH = this.clamp(this.drag.sourceH + (p.y - this.drag.startY), 32, this.screenshot.y + this.screenshot.h - item.sourceY);
+              this.clampZoomPreviewToArtboard(item);
+            }
+            return;
+          }
+
           const item = this.annotations.find((entry) => entry.id === this.drag.id);
           if (!item) return;
-          const p = this.pointerToArtboard(event);
 
           if (this.drag.type === 'box') {
             item.boxX = this.clamp(p.x - this.drag.dx, 8, Math.max(8, this.artboard.w - item.boxW - 8));
@@ -499,12 +767,17 @@
         },
 
         endDrag() {
+          if (this.zoomDraft) {
+            this.finishZoomDraft();
+          }
           this.drag = null;
         },
 
         handleKeydown(event) {
           if (event.key === 'Escape') {
             this.placing = false;
+            this.placingZoom = false;
+            this.zoomDraft = null;
             this.drag = null;
             this.status = 'Placement cancelled.';
           }
@@ -524,6 +797,20 @@
           };
         },
 
+        pointInScreenshot(point) {
+          return point.x >= this.screenshot.x
+            && point.x <= this.screenshot.x + this.screenshot.w
+            && point.y >= this.screenshot.y
+            && point.y <= this.screenshot.y + this.screenshot.h;
+        },
+
+        clampPointToScreenshot(point) {
+          return {
+            x: this.clamp(point.x, this.screenshot.x, this.screenshot.x + this.screenshot.w),
+            y: this.clamp(point.y, this.screenshot.y, this.screenshot.y + this.screenshot.h)
+          };
+        },
+
         stageWrapStyle() {
           return `width:${this.artboard.w * this.zoom}px;height:${this.artboard.h * this.zoom}px;`;
         },
@@ -539,6 +826,90 @@
         screenshotStyle() {
           const shadow = this.settings.imageShadow ? 'box-shadow: 0 30px 80px rgba(15,23,42,0.18);' : '';
           return `left:${this.screenshot.x}px;top:${this.screenshot.y}px;width:${this.screenshot.w}px;height:${this.screenshot.h}px;${shadow}`;
+        },
+
+        normalizeZoomCallout(item) {
+          const normalized = {
+            ...item,
+            sourceW: this.clamp(Number(item.sourceW) || 32, 32, this.screenshot.w),
+            sourceH: this.clamp(Number(item.sourceH) || 32, 32, this.screenshot.h),
+            magnification: this.clampMagnification(item.magnification)
+          };
+          normalized.sourceX = this.clamp(Number(item.sourceX) || this.screenshot.x, this.screenshot.x, this.screenshot.x + this.screenshot.w - normalized.sourceW);
+          normalized.sourceY = this.clamp(Number(item.sourceY) || this.screenshot.y, this.screenshot.y, this.screenshot.y + this.screenshot.h - normalized.sourceH);
+          this.clampZoomPreviewToArtboard(normalized);
+          return normalized;
+        },
+
+        zoomPreviewSize(item) {
+          const magnification = this.clampMagnification(item?.magnification);
+          return {
+            w: Math.round((Number(item?.sourceW) || 0) * magnification),
+            h: Math.round((Number(item?.sourceH) || 0) * magnification)
+          };
+        },
+
+        clampMagnification(value) {
+          return this.clamp(Number(value) || 2, 1.25, 4);
+        },
+
+        clampZoomPreviewToArtboard(item) {
+          const size = this.zoomPreviewSize(item);
+          item.previewX = this.clamp(Number(item.previewX) || 8, 8, Math.max(8, this.artboard.w - size.w - 8));
+          item.previewY = this.clamp(Number(item.previewY) || 8, 8, Math.max(8, this.artboard.h - size.h - 8));
+        },
+
+        sourceOutlineCss(item) {
+          const selected = !this.exporting && item.id === this.selectedId && this.selectedKind === 'zoomCallout';
+          return [
+            `left:${item.sourceX}px`,
+            `top:${item.sourceY}px`,
+            `width:${item.sourceW}px`,
+            `height:${item.sourceH}px`,
+            'border:2px solid rgba(14,165,233,.85)',
+            'background:rgba(14,165,233,.10)',
+            selected ? 'box-shadow:0 0 0 4px rgba(14,165,233,.18)' : ''
+          ].join(';');
+        },
+
+        zoomDraftCss() {
+          if (!this.zoomDraft) return '';
+          return [
+            `left:${this.zoomDraft.sourceX}px`,
+            `top:${this.zoomDraft.sourceY}px`,
+            `width:${this.zoomDraft.sourceW}px`,
+            `height:${this.zoomDraft.sourceH}px`,
+            'border:2px dashed rgba(14,165,233,.9)',
+            'background:rgba(14,165,233,.12)'
+          ].join(';');
+        },
+
+        zoomPreviewCss(item) {
+          const size = this.zoomPreviewSize(item);
+          const selected = !this.exporting && item.id === this.selectedId && this.selectedKind === 'zoomCallout'
+            ? 'outline:3px solid rgba(14,165,233,.32);outline-offset:4px;'
+            : '';
+          return [
+            `left:${item.previewX}px`,
+            `top:${item.previewY}px`,
+            `width:${size.w}px`,
+            `height:${size.h}px`,
+            'background:#ffffff',
+            'border:1px solid rgba(15,23,42,.16)',
+            'box-shadow:0 22px 60px rgba(15,23,42,.20)',
+            selected
+          ].join(';');
+        },
+
+        zoomPreviewImageStyle(item) {
+          const size = this.zoomPreviewSize(item);
+          const magnification = this.clampMagnification(item.magnification);
+          return [
+            `left:${(this.screenshot.x - item.sourceX) * magnification}px`,
+            `top:${(this.screenshot.y - item.sourceY) * magnification}px`,
+            `width:${this.screenshot.w * magnification}px`,
+            `height:${this.screenshot.h * magnification}px`
+          ].join(';');
         },
 
         headingPreviewStyle() {
@@ -769,6 +1140,8 @@
 
           this.drawHeading(ctx);
           this.drawScreenshot(ctx);
+          this.zoomCallouts.forEach((item) => this.drawSourceOutline(ctx, item));
+          this.zoomCallouts.forEach((item) => this.drawZoomPreview(ctx, item));
           this.annotations.forEach((item) => this.drawConnector(ctx, item));
           this.annotations.forEach((item) => this.drawMarker(ctx, item));
           this.annotations.forEach((item) => this.drawNote(ctx, item));
@@ -830,6 +1203,56 @@
           ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
           ctx.lineWidth = 1;
           this.roundRect(ctx, x, y, w, h, 24);
+          ctx.stroke();
+          ctx.restore();
+        },
+
+        drawSourceOutline(ctx, item) {
+          ctx.save();
+          ctx.fillStyle = 'rgba(14, 165, 233, 0.10)';
+          ctx.strokeStyle = 'rgba(14, 165, 233, 0.85)';
+          ctx.lineWidth = 2;
+          this.roundRect(ctx, item.sourceX, item.sourceY, item.sourceW, item.sourceH, 8);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        },
+
+        drawZoomPreview(ctx, item) {
+          const size = this.zoomPreviewSize(item);
+          const magnification = this.clampMagnification(item.magnification);
+          const x = item.previewX;
+          const y = item.previewY;
+
+          ctx.save();
+          ctx.shadowColor = 'rgba(15, 23, 42, 0.20)';
+          ctx.shadowBlur = 60;
+          ctx.shadowOffsetY = 22;
+          ctx.fillStyle = '#ffffff';
+          this.roundRect(ctx, x, y, size.w, size.h, 18);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.save();
+          this.roundRect(ctx, x, y, size.w, size.h, 18);
+          ctx.clip();
+          ctx.drawImage(
+            this.imageEl,
+            item.sourceX - this.screenshot.x,
+            item.sourceY - this.screenshot.y,
+            item.sourceW,
+            item.sourceH,
+            x,
+            y,
+            item.sourceW * magnification,
+            item.sourceH * magnification
+          );
+          ctx.restore();
+
+          ctx.save();
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.16)';
+          ctx.lineWidth = 1;
+          this.roundRect(ctx, x, y, size.w, size.h, 18);
           ctx.stroke();
           ctx.restore();
         },
@@ -1088,10 +1511,11 @@
         <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
           <div class="flex items-center justify-between">
             <h2 class="text-sm font-semibold">Actions</h2>
-            <span class="text-xs text-slate-500" x-text="`${annotations.length} annotations`"></span>
+            <span class="text-xs text-slate-500" x-text="`${annotations.length} annotations · ${zoomCallouts.length} zooms`"></span>
           </div>
           <div class="grid grid-cols-2 gap-2">
             <button type="button" @click="startPlacing" class="rounded-xl bg-slate-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-slate-800">Place annotation</button>
+            <button type="button" @click="startPlacingZoom" class="rounded-xl bg-sky-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-sky-700">Place zoom</button>
             <button type="button" @click="addAnnotation" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold hover:bg-slate-50">Add centered</button>
             <button type="button" @click="duplicateSelected" :disabled="!selectedItem" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Duplicate</button>
             <button type="button" @click="deleteSelected" :disabled="!selectedItem" class="rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-rose-50">Delete</button>
@@ -1181,6 +1605,11 @@
               <input x-model.number="settings.defaultBodySize" type="number" min="9" max="32" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
             </label>
           </div>
+          <label class="block space-y-1.5">
+            <span class="text-xs font-medium text-slate-500">Default zoom magnification</span>
+            <input x-model.number="settings.defaultZoomMagnification" type="range" min="1.25" max="4" step="0.25" class="w-full">
+            <span class="block text-xs text-slate-500" x-text="`${Number(settings.defaultZoomMagnification).toFixed(2)}×`"></span>
+          </label>
         </section>
 
       </div>
@@ -1190,7 +1619,7 @@
       <div class="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
         <div class="flex items-center gap-3">
           <div class="h-2.5 w-2.5 rounded-full" :class="placing ? 'bg-amber-500' : 'bg-emerald-500'"></div>
-          <p class="text-sm text-slate-600" x-text="placing ? 'Placement mode: click a feature in the screenshot.' : 'Drag notes and markers directly on the canvas.'"></p>
+          <p class="text-sm text-slate-600" x-text="placing ? 'Placement mode: click a feature in the screenshot.' : (placingZoom ? 'Zoom mode: drag a source area on the screenshot.' : 'Drag notes, markers, and zoom callouts directly on the canvas.')"></p>
         </div>
         <div class="flex items-center gap-2 text-xs text-slate-500">
           <span>Esc cancels</span>
@@ -1205,8 +1634,9 @@
         @pointercancel.window="endDrag()">
         <div class="mx-auto" :style="stageWrapStyle()">
           <div x-ref="artboard" class="relative select-none rounded-[28px] shadow-sm ring-1 ring-black/5"
-            :class="placing ? 'cursor-crosshair' : 'cursor-default'"
+            :class="(placing || placingZoom) ? 'cursor-crosshair' : 'cursor-default'"
             :style="artboardStyle()"
+            @pointerdown="handleArtboardPointerDown($event)"
             @click="handleArtboardClick($event)">
 
             <div class="absolute z-10" :style="headingPreviewStyle()">
@@ -1227,6 +1657,32 @@
             <template x-if="image">
               <div class="absolute z-20 overflow-hidden rounded-[24px] bg-white ring-1 ring-slate-900/10 pointer-events-none" :style="screenshotStyle()">
                 <img :src="image.src" alt="Uploaded screenshot" class="h-full w-full object-fill" draggable="false">
+              </div>
+            </template>
+
+            <template x-for="z in zoomCallouts" :key="`source-${z.id}`">
+              <div class="absolute z-[35] rounded-lg pointer-events-auto"
+                :style="sourceOutlineCss(z)"
+                @click.stop="selectZoomCallout(z.id)"
+                @pointerdown.stop="startZoomSourceDrag($event, z)">
+                <button type="button" title="Resize source area"
+                  x-show="selectedId === z.id && selectedKind === 'zoomCallout'"
+                  class="export-hidden absolute bottom-0 right-0 h-5 w-5 translate-x-1/2 translate-y-1/2 rounded-md border border-white bg-sky-600 text-[10px] leading-none text-white shadow-sm"
+                  @click.stop
+                  @pointerdown.stop="startZoomSourceResize($event, z)">↘</button>
+              </div>
+            </template>
+
+            <template x-if="zoomDraft">
+              <div class="absolute z-[35] rounded-lg pointer-events-none" :style="zoomDraftCss()"></div>
+            </template>
+
+            <template x-for="z in zoomCallouts" :key="`preview-${z.id}`">
+              <div class="absolute z-[35] overflow-hidden rounded-[18px] pointer-events-auto"
+                :style="zoomPreviewCss(z)"
+                @click.stop="selectZoomCallout(z.id)"
+                @pointerdown.stop="startZoomPreviewDrag($event, z)">
+                <img :src="image.src" alt="" class="absolute max-w-none select-none" :style="zoomPreviewImageStyle(z)" draggable="false">
               </div>
             </template>
 
@@ -1269,11 +1725,14 @@
       <div class="border-b border-slate-200 px-5 py-4">
         <div class="flex items-center justify-between gap-3">
           <div>
-            <h2 class="text-lg font-semibold tracking-tight">Annotation editor</h2>
-            <p class="mt-1 text-sm leading-5 text-slate-500">Edit the selected callout.</p>
+            <h2 class="text-lg font-semibold tracking-tight">Selection editor</h2>
+            <p class="mt-1 text-sm leading-5 text-slate-500">Edit the selected object.</p>
           </div>
-          <template x-if="selectedItem">
+          <template x-if="selectedAnnotation">
             <span class="rounded-full bg-slate-950 px-2.5 py-1 text-xs font-bold text-white" x-text="`#${selectedItem.number}`"></span>
+          </template>
+          <template x-if="selectedZoomCallout">
+            <span class="rounded-full bg-sky-600 px-2.5 py-1 text-xs font-bold text-white">Zoom</span>
           </template>
         </div>
       </div>
@@ -1282,12 +1741,12 @@
         <template x-if="!selectedItem">
           <section class="rounded-2xl border border-dashed border-slate-300 p-5 text-center">
             <div class="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-slate-100 text-lg font-semibold text-slate-500">#</div>
-            <h3 class="mt-4 text-sm font-semibold">Select an annotation</h3>
-            <p class="mt-2 text-sm leading-6 text-slate-500">Click a note or marker on the canvas to edit its text, style, connector, marker, and sizing.</p>
+            <h3 class="mt-4 text-sm font-semibold">Select an object</h3>
+            <p class="mt-2 text-sm leading-6 text-slate-500">Click an annotation, marker, source outline, or zoom preview to edit it.</p>
           </section>
         </template>
 
-        <template x-if="selectedItem">
+        <template x-if="selectedAnnotation">
           <section class="space-y-3 rounded-2xl border border-slate-900 p-4">
             <div class="grid grid-cols-2 gap-3">
               <label class="block space-y-1.5">
@@ -1350,6 +1809,34 @@
               <input x-model.number="selectedItem.boxW" type="range" min="210" max="700" class="w-full">
               <div class="flex items-center justify-between text-xs text-slate-500"><span>Note height</span><span x-text="`${Math.round(selectedItem.boxH)}px`"></span></div>
               <input x-model.number="selectedItem.boxH" type="range" min="92" max="420" class="w-full">
+            </div>
+          </section>
+        </template>
+
+        <template x-if="selectedZoomCallout">
+          <section class="space-y-4 rounded-2xl border border-sky-600 p-4">
+            <div>
+              <h3 class="text-sm font-semibold">Zoom callout</h3>
+              <p class="mt-1 text-xs leading-5 text-slate-500">Adjust the magnification or drag the source outline and preview on the canvas.</p>
+            </div>
+            <label class="block space-y-2">
+              <div class="flex items-center justify-between text-xs text-slate-500">
+                <span>Magnification</span>
+                <span x-text="`${Number(selectedZoomCallout.magnification).toFixed(2)}×`"></span>
+              </div>
+              <input x-model.number="selectedZoomCallout.magnification"
+                @input="selectedZoomCallout.magnification = clampMagnification(selectedZoomCallout.magnification); clampZoomPreviewToArtboard(selectedZoomCallout)"
+                type="range" min="1.25" max="4" step="0.25" class="w-full">
+            </label>
+            <div class="grid grid-cols-2 gap-3 text-xs text-slate-500">
+              <div class="rounded-xl bg-slate-50 px-3 py-2">
+                <div class="font-medium text-slate-700">Source</div>
+                <div x-text="`${Math.round(selectedZoomCallout.sourceW)}×${Math.round(selectedZoomCallout.sourceH)}px`"></div>
+              </div>
+              <div class="rounded-xl bg-slate-50 px-3 py-2">
+                <div class="font-medium text-slate-700">Preview</div>
+                <div x-text="`${zoomPreviewSize(selectedZoomCallout).w}×${zoomPreviewSize(selectedZoomCallout).h}px`"></div>
+              </div>
             </div>
           </section>
         </template>

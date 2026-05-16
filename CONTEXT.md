@@ -45,6 +45,8 @@ _Avoid_: Annotator editor
 - A **Zoom Callout** keeps its **Source area** fixed while **Magnification** changes the **Zoom preview** size
 - A **Zoom preview** is not resized directly
 - **Magnification** defaults to 2x and can be configured from 1.25x to 4x
+- **Global controls** include the default **Magnification** for new **Zoom Callouts**
+- The **Selection editor** edits **Magnification** for the selected **Zoom Callout**
 - A **Zoom Callout** is visual only and has no number or text label
 - A **Zoom preview** is initially placed near its **Source area** and can be moved afterward
 - A **Zoom preview** can be moved anywhere inside the artboard
@@ -52,6 +54,7 @@ _Avoid_: Annotator editor
 - A **Zoom Callout** moves with the screenshot when canvas padding changes
 - A **Source outline** identifies the **Source area** after a **Zoom Callout** is created
 - A **Source outline** appears in exported PNGs by default
+- A **Source outline** uses one fixed subtle style in the first version
 - **Zoom Callouts** render below **Annotation** notes by default
 - A **Zoom Callout** does not use an **Annotation** connector line
 - Exported JSON carries **Zoom Callouts** separately from **Annotations**

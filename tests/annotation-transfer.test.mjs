@@ -56,11 +56,41 @@ test('exports annotations with normalized screenshot-relative positions', () => 
     }]
   });
 
-  assert.equal(payload.version, 1);
+  assert.equal(payload.version, 2);
   assert.equal(payload.annotations.length, 1);
+  assert.deepEqual(plain(payload.zoomCallouts), []);
   assert.deepEqual(plain(payload.annotations[0].marker), { x: 0.5, y: 0.5 });
   assert.deepEqual(plain(payload.annotations[0].box), { x: 0.8, y: 0.24, w: 320, h: 130 });
   assert.equal(payload.annotations[0].id, undefined);
+});
+
+test('exports zoom callouts separately with normalized screenshot-relative positions', () => {
+  const transfer = loadTransferApi();
+  const payload = transfer.createExportPayload({
+    page: { title: 'Features', subtitle: 'Reusable notes' },
+    artboard: { w: 1400, h: 900, bg: '#fbfaf8' },
+    screenshot: { x: 200, y: 100, w: 1000, h: 500 },
+    settings: { defaultZoomMagnification: 2 },
+    annotations: [],
+    zoomCallouts: [{
+      id: 'zoom-id',
+      sourceX: 300,
+      sourceY: 150,
+      sourceW: 120,
+      sourceH: 80,
+      previewX: 1000,
+      previewY: 240,
+      magnification: 2.5
+    }]
+  });
+
+  assert.equal(payload.version, 2);
+  assert.equal(payload.annotations.length, 0);
+  assert.equal(payload.zoomCallouts.length, 1);
+  assert.deepEqual(plain(payload.zoomCallouts[0].source), { x: 0.1, y: 0.1, w: 0.12, h: 0.16 });
+  assert.deepEqual(plain(payload.zoomCallouts[0].preview), { x: 0.8, y: 0.28 });
+  assert.equal(payload.zoomCallouts[0].magnification, 2.5);
+  assert.equal(payload.zoomCallouts[0].id, undefined);
 });
 
 test('imports normalized positions onto a different screenshot', () => {
@@ -93,6 +123,34 @@ test('imports normalized positions onto a different screenshot', () => {
   assert.equal(imported.annotations[0].markerY, 355);
   assert.equal(imported.annotations[0].boxX, 640);
   assert.equal(imported.annotations[0].boxY, 290);
+  assert.deepEqual(plain(imported.zoomCallouts), []);
+});
+
+test('imports zoom callouts from version 2 payload', () => {
+  const transfer = loadTransferApi();
+  const imported = transfer.importPayload({
+    version: 2,
+    page: { title: 'Features', subtitle: 'Reusable notes' },
+    annotations: [],
+    zoomCallouts: [{
+      source: { x: 0.1, y: 0.1, w: 0.12, h: 0.16 },
+      preview: { x: 0.8, y: 0.28 },
+      magnification: 2.5
+    }]
+  }, {
+    screenshot: { x: 240, y: 230, w: 500, h: 250 },
+    artboard: { w: 980, h: 710 },
+    makeId: () => 'new-zoom-id'
+  });
+
+  assert.equal(imported.zoomCallouts[0].id, 'new-zoom-id');
+  assert.equal(imported.zoomCallouts[0].sourceX, 290);
+  assert.equal(imported.zoomCallouts[0].sourceY, 255);
+  assert.equal(imported.zoomCallouts[0].sourceW, 60);
+  assert.equal(imported.zoomCallouts[0].sourceH, 40);
+  assert.equal(imported.zoomCallouts[0].previewX, 640);
+  assert.equal(imported.zoomCallouts[0].previewY, 300);
+  assert.equal(imported.zoomCallouts[0].magnification, 2.5);
 });
 
 test('canvas note layout uses the same text bounds as the editor note', () => {
@@ -112,4 +170,15 @@ test('canvas note layout uses the same text bounds as the editor note', () => {
   assert.equal(layout.bodyY, 63);
   assert.equal(layout.bodyLineHeight, 20);
   assert.equal(layout.bodyMaxLines, 1);
+});
+
+test('zoom preview size derives from source area and magnification', () => {
+  const app = loadAnnotatorApp();
+  const size = app.zoomPreviewSize({
+    sourceW: 64,
+    sourceH: 40,
+    magnification: 2.5
+  });
+
+  assert.deepEqual(plain(size), { w: 160, h: 100 });
 });
