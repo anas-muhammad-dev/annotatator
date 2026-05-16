@@ -1,0 +1,1339 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Screenshot Feature Annotator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    (function () {
+      const VERSION = 1;
+      const TYPE = 'screenshot-annotator-annotations';
+      const SAFE_TEXT_FIELDS = ['title', 'body', 'style', 'connector', 'markerStyle'];
+      const SAFE_NUMBER_FIELDS = ['number', 'boxW', 'boxH', 'titleSize', 'bodySize', 'badgeSize'];
+
+      function toNumber(value, fallback = 0) {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : fallback;
+      }
+
+      function round(value) {
+        return Number(toNumber(value).toFixed(6));
+      }
+
+      function cloneTextMap(source = {}) {
+        return Object.fromEntries(
+          Object.entries(source)
+            .filter(([, value]) => typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+        );
+      }
+
+      function normalizePoint(x, y, screenshot) {
+        const w = Math.max(1, toNumber(screenshot.w, 1));
+        const h = Math.max(1, toNumber(screenshot.h, 1));
+        return {
+          x: round((toNumber(x) - toNumber(screenshot.x)) / w),
+          y: round((toNumber(y) - toNumber(screenshot.y)) / h)
+        };
+      }
+
+      function sanitizeAnnotationForExport(item, screenshot) {
+        const annotation = {};
+        SAFE_TEXT_FIELDS.forEach((field) => {
+          annotation[field] = String(item?.[field] ?? '');
+        });
+        SAFE_NUMBER_FIELDS.forEach((field) => {
+          annotation[field] = toNumber(item?.[field]);
+        });
+        annotation.marker = normalizePoint(item?.markerX, item?.markerY, screenshot);
+        annotation.box = {
+          ...normalizePoint(item?.boxX, item?.boxY, screenshot),
+          w: toNumber(item?.boxW, 330),
+          h: toNumber(item?.boxH, 132)
+        };
+        return annotation;
+      }
+
+      function createExportPayload(state) {
+        const screenshot = state?.screenshot || { x: 0, y: 0, w: 1, h: 1 };
+        return {
+          type: TYPE,
+          version: VERSION,
+          exportedAt: new Date().toISOString(),
+          source: {
+            imageName: state?.image?.name || '',
+            screenshot: {
+              w: toNumber(screenshot.w),
+              h: toNumber(screenshot.h)
+            }
+          },
+          page: cloneTextMap(state?.page),
+          artboard: {
+            bg: String(state?.artboard?.bg || '#fbfaf8')
+          },
+          settings: cloneTextMap(state?.settings),
+          annotations: Array.isArray(state?.annotations)
+            ? state.annotations.map((item) => sanitizeAnnotationForExport(item, screenshot))
+            : []
+        };
+      }
+
+      function denormalizePoint(point, screenshot) {
+        return {
+          x: toNumber(screenshot.x) + toNumber(point?.x) * Math.max(1, toNumber(screenshot.w, 1)),
+          y: toNumber(screenshot.y) + toNumber(point?.y) * Math.max(1, toNumber(screenshot.h, 1))
+        };
+      }
+
+      function sanitizeImportedAnnotation(item, context) {
+        const marker = denormalizePoint(item?.marker, context.screenshot);
+        const box = denormalizePoint(item?.box, context.screenshot);
+        const boxW = toNumber(item?.box?.w, toNumber(item?.boxW, 330));
+        const boxH = toNumber(item?.box?.h, toNumber(item?.boxH, 132));
+        return {
+          id: context.makeId(),
+          number: toNumber(item?.number, 1),
+          title: String(item?.title || 'Feature title'),
+          body: String(item?.body || 'Explain what this part does and why it matters.'),
+          markerX: round(marker.x),
+          markerY: round(marker.y),
+          boxX: round(box.x),
+          boxY: round(box.y),
+          boxW,
+          boxH,
+          titleSize: toNumber(item?.titleSize, 18),
+          bodySize: toNumber(item?.bodySize, 15),
+          badgeSize: toNumber(item?.badgeSize, 15),
+          style: String(item?.style || 'cream'),
+          connector: String(item?.connector || 'elbow'),
+          markerStyle: String(item?.markerStyle || 'dot')
+        };
+      }
+
+      function importPayload(payload, context) {
+        if (!payload || typeof payload !== 'object') throw new Error('Annotation file is not valid JSON.');
+        if (payload.version !== VERSION) throw new Error('Annotation file version is not supported.');
+        if (!Array.isArray(payload.annotations)) throw new Error('Annotation file has no annotations.');
+        if (!context?.screenshot || !context?.makeId) throw new Error('Import needs a loaded screenshot.');
+
+        return {
+          page: cloneTextMap(payload.page),
+          artboard: cloneTextMap(payload.artboard),
+          settings: cloneTextMap(payload.settings),
+          annotations: payload.annotations.map((item) => sanitizeImportedAnnotation(item, context))
+        };
+      }
+
+      const annotationTransfer = {
+        createExportPayload,
+        importPayload
+      };
+      window.annotationTransfer = annotationTransfer;
+    })();
+  </script>
+  <script>
+    function annotatorApp() {
+      return {
+        image: null,
+        imageEl: null,
+        imageObjectUrl: null,
+        artboard: { w: 1280, h: 860, bg: '#fbfaf8' },
+        screenshot: { x: 240, y: 230, w: 820, h: 460 },
+        page: {
+          title: 'Courses page: What’s inside',
+          subtitle: 'Semua yang kamu butuhkan untuk menjelaskan fitur utama dalam satu gambar.'
+        },
+        annotations: [],
+        selectedId: null,
+        placing: false,
+        drag: null,
+        dragOver: false,
+        exporting: false,
+        zoom: 0.65,
+        status: 'Upload, paste, or drop a screenshot. Then click “Place annotation”.',
+        settings: {
+          padX: 240,
+          padY: 230,
+          exportScale: 2,
+          imageShadow: true,
+          lockMarkersToScreenshot: true,
+          showGrid: false,
+          defaultTitleSize: 18,
+          defaultBodySize: 15,
+          defaultMarkerStyle: 'dot',
+          defaultConnector: 'elbow'
+        },
+        styles: {
+          cream: { name: 'Cream', bg: '#fff3df', border: '#b98545', text: '#171717', muted: '#2f2f2f', badge: '#171717', badgeText: '#ffffff', shadow: 'rgba(24, 16, 6, 0.14)' },
+          white: { name: 'White', bg: '#ffffff', border: '#d8dee8', text: '#111827', muted: '#334155', badge: '#111827', badgeText: '#ffffff', shadow: 'rgba(15, 23, 42, 0.12)' },
+          dark: { name: 'Dark', bg: '#202020', border: '#3b3b3b', text: '#ffffff', muted: '#e5e7eb', badge: '#ffffff', badgeText: '#111827', shadow: 'rgba(0, 0, 0, 0.22)' },
+          blue: { name: 'Blue', bg: '#eef6ff', border: '#73a9d9', text: '#0f172a', muted: '#1e3a5f', badge: '#0f172a', badgeText: '#ffffff', shadow: 'rgba(14, 63, 109, 0.14)' }
+        },
+
+        init() {
+          window.addEventListener('paste', (event) => {
+            const items = Array.from(event.clipboardData?.items || []);
+            const imageItem = items.find((item) => item.type.startsWith('image/'));
+            if (!imageItem) return;
+            const file = imageItem.getAsFile();
+            if (file) this.loadFile(file, 'clipboard-image.png');
+          });
+          this.$nextTick(() => this.fitToScreen());
+        },
+
+        get selectedItem() {
+          return this.annotations.find((item) => item.id === this.selectedId) || null;
+        },
+
+        get canExport() {
+          return Boolean(this.image && this.imageEl);
+        },
+
+        get canExportAnnotations() {
+          return Boolean(this.image && this.annotations.length);
+        },
+
+        get canImportAnnotations() {
+          return Boolean(this.image);
+        },
+
+        handleFileInput(event) {
+          const file = event.target.files?.[0];
+          if (file) this.loadFile(file);
+          event.target.value = '';
+        },
+
+        handleDrop(event) {
+          this.dragOver = false;
+          const files = Array.from(event.dataTransfer?.files || []);
+          const file = files.find((item) => item.type.startsWith('image/'));
+          if (file) this.loadFile(file);
+        },
+
+        loadFile(file, fallbackName = '') {
+          if (!file || !file.type.startsWith('image/')) {
+            this.status = 'Please choose an image file.';
+            return;
+          }
+
+          const reader = new FileReader();
+          reader.onload = () => {
+            const src = reader.result;
+            const img = new Image();
+            img.onload = () => {
+              this.imageEl = img;
+              this.image = {
+                src,
+                name: file.name || fallbackName || 'screenshot.png',
+                w: img.naturalWidth,
+                h: img.naturalHeight
+              };
+              this.screenshot = {
+                x: Number(this.settings.padX) || 0,
+                y: Number(this.settings.padY) || 0,
+                w: img.naturalWidth,
+                h: img.naturalHeight
+              };
+              this.artboard.w = img.naturalWidth + this.screenshot.x * 2;
+              this.artboard.h = img.naturalHeight + this.screenshot.y * 2;
+              this.annotations = [];
+              this.selectedId = null;
+              this.placing = false;
+              this.status = 'Screenshot loaded. Click “Place annotation”, then click a feature in the screenshot.';
+              this.$nextTick(() => this.fitToScreen());
+            };
+            img.onerror = () => {
+              this.status = 'Could not load that image.';
+            };
+            img.src = src;
+          };
+          reader.onerror = () => {
+            this.status = 'Could not read that image.';
+          };
+          reader.readAsDataURL(file);
+        },
+
+        applyPadding() {
+          if (!this.image) return;
+          const newX = Math.max(0, Number(this.settings.padX) || 0);
+          const newY = Math.max(0, Number(this.settings.padY) || 0);
+          const dx = newX - this.screenshot.x;
+          const dy = newY - this.screenshot.y;
+
+          this.screenshot.x = newX;
+          this.screenshot.y = newY;
+          this.artboard.w = this.image.w + newX * 2;
+          this.artboard.h = this.image.h + newY * 2;
+
+          this.annotations.forEach((item) => {
+            item.boxX = this.clamp(item.boxX + dx, 8, Math.max(8, this.artboard.w - item.boxW - 8));
+            item.boxY = this.clamp(item.boxY + dy, 8, Math.max(8, this.artboard.h - item.boxH - 8));
+            item.markerX = this.clamp(item.markerX + dx, this.screenshot.x, this.screenshot.x + this.screenshot.w);
+            item.markerY = this.clamp(item.markerY + dy, this.screenshot.y, this.screenshot.y + this.screenshot.h);
+          });
+          this.$nextTick(() => this.fitToScreen());
+        },
+
+        fitToScreen() {
+          if (!this.$refs.viewport) return;
+          const availableW = Math.max(320, this.$refs.viewport.clientWidth - 72);
+          const availableH = Math.max(320, this.$refs.viewport.clientHeight - 72);
+          const fit = Math.min(1, availableW / this.artboard.w, availableH / this.artboard.h);
+          this.zoom = Number(Math.max(0.12, Math.min(1.35, fit)).toFixed(2));
+        },
+
+        startPlacing() {
+          if (!this.image) {
+            this.status = 'Upload a screenshot first.';
+            return;
+          }
+          this.placing = true;
+          this.status = 'Click the exact feature in the screenshot. A note will appear nearby.';
+        },
+
+        addAnnotation() {
+          if (!this.image) {
+            this.status = 'Upload a screenshot first.';
+            return;
+          }
+          const x = this.screenshot.x + this.screenshot.w * 0.55;
+          const y = this.screenshot.y + this.screenshot.h * 0.44;
+          this.addAnnotationAt(x, y);
+        },
+
+        addAnnotationAt(x, y) {
+          if (!this.image) return;
+          const noteW = 330;
+          const noteH = 132;
+          const placeOnRight = x < this.screenshot.x + this.screenshot.w / 2;
+          let boxX = placeOnRight ? x + 78 : x - noteW - 78;
+          let boxY = y - noteH / 2;
+
+          boxX = this.clamp(boxX, 16, Math.max(16, this.artboard.w - noteW - 16));
+          boxY = this.clamp(boxY, 16, Math.max(16, this.artboard.h - noteH - 16));
+
+          const item = {
+            id: this.makeId(),
+            number: this.nextNumber(),
+            title: 'Feature title',
+            body: 'Explain what this part does and why it matters.',
+            markerX: this.clamp(x, this.screenshot.x, this.screenshot.x + this.screenshot.w),
+            markerY: this.clamp(y, this.screenshot.y, this.screenshot.y + this.screenshot.h),
+            boxX,
+            boxY,
+            boxW: noteW,
+            boxH: noteH,
+            titleSize: Number(this.settings.defaultTitleSize) || 18,
+            bodySize: Number(this.settings.defaultBodySize) || 15,
+            badgeSize: 15,
+            style: 'cream',
+            connector: this.settings.defaultConnector || 'elbow',
+            markerStyle: this.settings.defaultMarkerStyle || 'dot'
+          };
+
+          this.annotations.push(item);
+          this.selectedId = item.id;
+          this.placing = false;
+          this.status = 'Drag the note, drag the marker, or edit the selected annotation in the sidebar.';
+        },
+
+        handleArtboardClick(event) {
+          if (!this.placing || !this.image) return;
+          const p = this.pointerToArtboard(event);
+          const x = this.settings.lockMarkersToScreenshot ? this.clamp(p.x, this.screenshot.x, this.screenshot.x + this.screenshot.w) : p.x;
+          const y = this.settings.lockMarkersToScreenshot ? this.clamp(p.y, this.screenshot.y, this.screenshot.y + this.screenshot.h) : p.y;
+          this.addAnnotationAt(x, y);
+        },
+
+        selectAnnotation(id) {
+          this.selectedId = id;
+          this.placing = false;
+        },
+
+        duplicateSelected() {
+          const source = this.selectedItem;
+          if (!source) return;
+          const copy = JSON.parse(JSON.stringify(source));
+          copy.id = this.makeId();
+          copy.number = this.nextNumber();
+          copy.boxX = this.clamp(copy.boxX + 32, 16, Math.max(16, this.artboard.w - copy.boxW - 16));
+          copy.boxY = this.clamp(copy.boxY + 32, 16, Math.max(16, this.artboard.h - copy.boxH - 16));
+          copy.markerX = this.clamp(copy.markerX + 24, this.screenshot.x, this.screenshot.x + this.screenshot.w);
+          copy.markerY = this.clamp(copy.markerY + 24, this.screenshot.y, this.screenshot.y + this.screenshot.h);
+          this.annotations.push(copy);
+          this.selectedId = copy.id;
+        },
+
+        deleteSelected() {
+          if (!this.selectedItem) return;
+          this.annotations = this.annotations.filter((item) => item.id !== this.selectedId);
+          this.selectedId = this.annotations.at(-1)?.id || null;
+        },
+
+        exportAnnotationsJson() {
+          if (!this.canExportAnnotations) {
+            this.status = 'Add at least one annotation before exporting JSON.';
+            return;
+          }
+
+          const payload = window.annotationTransfer.createExportPayload(this);
+          const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+          this.downloadNamedBlob(blob, `${this.cleanDownloadBaseName()}-annotations.json`);
+          this.status = 'Exported annotation JSON. Load another image, then import this file to reuse the callouts.';
+        },
+
+        triggerImportAnnotations() {
+          if (!this.image) {
+            this.status = 'Upload the target screenshot before importing annotation JSON.';
+            return;
+          }
+          this.$refs.annotationImportInput?.click();
+        },
+
+        handleAnnotationImport(event) {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          if (!file) return;
+
+          const reader = new FileReader();
+          reader.onload = () => this.importAnnotationsFromText(String(reader.result || ''));
+          reader.onerror = () => {
+            this.status = 'Could not read that annotation file.';
+          };
+          reader.readAsText(file);
+        },
+
+        importAnnotationsFromText(raw) {
+          if (!this.image) {
+            this.status = 'Upload the target screenshot before importing annotation JSON.';
+            return;
+          }
+
+          try {
+            const imported = window.annotationTransfer.importPayload(JSON.parse(raw), {
+              screenshot: this.screenshot,
+              artboard: this.artboard,
+              makeId: () => this.makeId()
+            });
+
+            this.page = { ...this.page, ...imported.page };
+            if (imported.artboard.bg) this.artboard.bg = imported.artboard.bg;
+
+            const settingsToImport = [
+              'imageShadow',
+              'lockMarkersToScreenshot',
+              'showGrid',
+              'defaultTitleSize',
+              'defaultBodySize',
+              'defaultMarkerStyle',
+              'defaultConnector'
+            ];
+            settingsToImport.forEach((key) => {
+              if (Object.prototype.hasOwnProperty.call(imported.settings, key)) {
+                this.settings[key] = imported.settings[key];
+              }
+            });
+
+            this.annotations = imported.annotations.map((item) => ({
+              ...item,
+              boxX: this.clamp(item.boxX, 8, Math.max(8, this.artboard.w - item.boxW - 8)),
+              boxY: this.clamp(item.boxY, 8, Math.max(8, this.artboard.h - item.boxH - 8)),
+              markerX: this.clamp(item.markerX, this.screenshot.x, this.screenshot.x + this.screenshot.w),
+              markerY: this.clamp(item.markerY, this.screenshot.y, this.screenshot.y + this.screenshot.h)
+            }));
+            this.selectedId = this.annotations[0]?.id || null;
+            this.placing = false;
+            this.drag = null;
+            this.status = `Imported ${this.annotations.length} annotation${this.annotations.length === 1 ? '' : 's'} onto the current screenshot.`;
+          } catch (error) {
+            console.error(error);
+            this.status = 'Import failed. Choose an annotation JSON file exported from this tool.';
+          }
+        },
+
+        startDrag(event, type, item) {
+          if (!item) return;
+          event.preventDefault();
+          this.selectedId = item.id;
+          this.placing = false;
+          const p = this.pointerToArtboard(event);
+
+          if (type === 'box') {
+            this.drag = { type, id: item.id, dx: p.x - item.boxX, dy: p.y - item.boxY };
+          } else if (type === 'marker') {
+            this.drag = { type, id: item.id, dx: p.x - item.markerX, dy: p.y - item.markerY };
+          }
+        },
+
+        startResize(event, item) {
+          if (!item) return;
+          event.preventDefault();
+          this.selectedId = item.id;
+          const p = this.pointerToArtboard(event);
+          this.drag = { type: 'resize', id: item.id, startX: p.x, startY: p.y, w: item.boxW, h: item.boxH };
+        },
+
+        moveDrag(event) {
+          if (!this.drag) return;
+          const item = this.annotations.find((entry) => entry.id === this.drag.id);
+          if (!item) return;
+          const p = this.pointerToArtboard(event);
+
+          if (this.drag.type === 'box') {
+            item.boxX = this.clamp(p.x - this.drag.dx, 8, Math.max(8, this.artboard.w - item.boxW - 8));
+            item.boxY = this.clamp(p.y - this.drag.dy, 8, Math.max(8, this.artboard.h - item.boxH - 8));
+          }
+
+          if (this.drag.type === 'marker') {
+            const bounds = this.settings.lockMarkersToScreenshot ? this.screenshot : { x: 0, y: 0, w: this.artboard.w, h: this.artboard.h };
+            item.markerX = this.clamp(p.x - this.drag.dx, bounds.x, bounds.x + bounds.w);
+            item.markerY = this.clamp(p.y - this.drag.dy, bounds.y, bounds.y + bounds.h);
+          }
+
+          if (this.drag.type === 'resize') {
+            item.boxW = this.clamp(this.drag.w + (p.x - this.drag.startX), 210, 700);
+            item.boxH = this.clamp(this.drag.h + (p.y - this.drag.startY), 92, 420);
+            item.boxW = Math.min(item.boxW, this.artboard.w - item.boxX - 8);
+            item.boxH = Math.min(item.boxH, this.artboard.h - item.boxY - 8);
+          }
+        },
+
+        endDrag() {
+          this.drag = null;
+        },
+
+        handleKeydown(event) {
+          if (event.key === 'Escape') {
+            this.placing = false;
+            this.drag = null;
+            this.status = 'Placement cancelled.';
+          }
+          if ((event.key === 'Delete' || event.key === 'Backspace') && this.selectedItem) {
+            const tag = (event.target?.tagName || '').toLowerCase();
+            if (['input', 'textarea', 'select'].includes(tag)) return;
+            event.preventDefault();
+            this.deleteSelected();
+          }
+        },
+
+        pointerToArtboard(event) {
+          const rect = this.$refs.artboard.getBoundingClientRect();
+          return {
+            x: (event.clientX - rect.left) / this.zoom,
+            y: (event.clientY - rect.top) / this.zoom
+          };
+        },
+
+        stageWrapStyle() {
+          return `width:${this.artboard.w * this.zoom}px;height:${this.artboard.h * this.zoom}px;`;
+        },
+
+        artboardStyle() {
+          const bg = this.artboard.bg || '#fbfaf8';
+          const grid = this.settings.showGrid
+            ? 'background-image:linear-gradient(rgba(15,23,42,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(15,23,42,.05) 1px, transparent 1px);background-size:40px 40px;'
+            : '';
+          return `width:${this.artboard.w}px;height:${this.artboard.h}px;background:${bg};${grid}transform:scale(${this.zoom});transform-origin:top left;`;
+        },
+
+        screenshotStyle() {
+          const shadow = this.settings.imageShadow ? 'box-shadow: 0 30px 80px rgba(15,23,42,0.18);' : '';
+          return `left:${this.screenshot.x}px;top:${this.screenshot.y}px;width:${this.screenshot.w}px;height:${this.screenshot.h}px;${shadow}`;
+        },
+
+        headingPreviewStyle() {
+          const top = Math.max(34, this.screenshot.y - 158);
+          return `left:${this.screenshot.x}px;top:${top}px;width:${Math.max(300, this.screenshot.w)}px;`;
+        },
+
+        noteCss(item) {
+          const s = this.styleFor(item);
+          const selected = !this.exporting && item.id === this.selectedId ? 'outline: 3px solid rgba(59,130,246,.35); outline-offset: 4px;' : '';
+          return [
+            `left:${item.boxX}px`,
+            `top:${item.boxY}px`,
+            `width:${item.boxW}px`,
+            `height:${item.boxH}px`,
+            `background:${s.bg}`,
+            `border-color:${s.border}`,
+            `color:${s.text}`,
+            `box-shadow:0 18px 38px ${s.shadow}`,
+            selected,
+            'overflow:hidden'
+          ].join(';');
+        },
+
+        noteTitleCss(item) {
+          const s = this.styleFor(item);
+          return `color:${s.text};font-size:${Number(item.titleSize) || 18}px;line-height:1.15;`;
+        },
+
+        noteBodyCss(item) {
+          const s = this.styleFor(item);
+          const layout = this.noteTextLayout(item);
+          return `color:${s.muted};font-size:${Number(item.bodySize) || 15}px;line-height:1.35;margin-top:6px;display:-webkit-box;-webkit-line-clamp:${layout.bodyMaxLines};-webkit-box-orient:vertical;`;
+        },
+
+        badgeCss(item) {
+          const s = this.styleFor(item);
+          const size = 34;
+          return `background:${s.badge};color:${s.badgeText};width:${size}px;height:${size}px;font-size:${Number(item.badgeSize) || 15}px;`;
+        },
+
+        markerCss(item) {
+          const isNumbered = item.markerStyle === 'numbered';
+          const size = isNumbered ? 30 : 17;
+          const selected = !this.exporting && item.id === this.selectedId ? 'box-shadow:0 0 0 5px rgba(59,130,246,.22);' : 'box-shadow:0 2px 5px rgba(0,0,0,.18);';
+          return [
+            `left:${item.markerX}px`,
+            `top:${item.markerY}px`,
+            `width:${size}px`,
+            `height:${size}px`,
+            `margin-left:${-size / 2}px`,
+            `margin-top:${-size / 2}px`,
+            'background:#111827',
+            'color:#ffffff',
+            selected
+          ].join(';');
+        },
+
+        styleFor(item) {
+          return this.styles[item?.style] || this.styles.cream;
+        },
+
+        connectorAnchor(item) {
+          const minY = item.boxY + 24;
+          const maxY = item.boxY + item.boxH - 24;
+          const minX = item.boxX + 24;
+          const maxX = item.boxX + item.boxW - 24;
+          const mx = item.markerX;
+          const my = item.markerY;
+
+          if (mx < item.boxX) return { x: item.boxX, y: this.clamp(my, minY, maxY) };
+          if (mx > item.boxX + item.boxW) return { x: item.boxX + item.boxW, y: this.clamp(my, minY, maxY) };
+          if (my < item.boxY) return { x: this.clamp(mx, minX, maxX), y: item.boxY };
+          return { x: this.clamp(mx, minX, maxX), y: item.boxY + item.boxH };
+        },
+
+        connectorPath(item) {
+          const start = { x: item.markerX, y: item.markerY };
+          const end = this.connectorAnchor(item);
+          const type = item.connector || 'elbow';
+
+          if (type === 'straight') return `M ${start.x} ${start.y} L ${end.x} ${end.y}`;
+
+          if (type === 'curve') {
+            const dx = Math.max(60, Math.abs(end.x - start.x) * 0.55);
+            const dy = Math.max(60, Math.abs(end.y - start.y) * 0.35);
+            const c1x = start.x + (end.x >= start.x ? dx : -dx);
+            const c2x = end.x - (end.x >= start.x ? dx : -dx);
+            const c1y = start.y + (end.y >= start.y ? dy * 0.15 : -dy * 0.15);
+            const c2y = end.y - (end.y >= start.y ? dy * 0.15 : -dy * 0.15);
+            return `M ${start.x} ${start.y} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${end.x} ${end.y}`;
+          }
+
+          if (Math.abs(end.x - start.x) > Math.abs(end.y - start.y)) {
+            const midX = (start.x + end.x) / 2;
+            return `M ${start.x} ${start.y} L ${midX} ${start.y} L ${midX} ${end.y} L ${end.x} ${end.y}`;
+          }
+
+          const midY = (start.y + end.y) / 2;
+          return `M ${start.x} ${start.y} L ${start.x} ${midY} L ${end.x} ${midY} L ${end.x} ${end.y}`;
+        },
+
+        connectorSvg() {
+          const paths = this.annotations
+            .filter((item) => item.connector !== 'none')
+            .map((item) => {
+              const d = this.connectorPath(item);
+              const selected = !this.exporting && item.id === this.selectedId;
+              const strokeWidth = selected ? 4 : 3;
+              const opacity = selected ? 1 : 0.92;
+              return `<path d="${d}" fill="none" stroke="#111827" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" opacity="${opacity}" />`;
+            })
+            .join('');
+
+          return `<svg width="${this.artboard.w}" height="${this.artboard.h}" viewBox="0 0 ${this.artboard.w} ${this.artboard.h}" xmlns="http://www.w3.org/2000/svg" style="position:absolute;inset:0;overflow:visible;pointer-events:none">${paths}</svg>`;
+        },
+
+        async exportPng() {
+          if (!this.image || !this.imageEl) {
+            this.status = 'Upload a screenshot first.';
+            return;
+          }
+
+          const exportScale = Math.max(1, Number(this.settings.exportScale) || 1);
+          const previousExporting = this.exporting;
+          const previousDrag = this.drag;
+          const previousPlacing = this.placing;
+          this.exporting = true;
+          this.drag = null;
+          this.placing = false;
+
+          try {
+            await this.$nextTick();
+            let blob = null;
+            let usedEditorPreview = false;
+            const preferCanvasExport = window.location?.protocol === 'file:';
+
+            if (!preferCanvasExport && window.htmlToImage?.toBlob && this.$refs.artboard) {
+              try {
+                blob = await window.htmlToImage.toBlob(this.$refs.artboard, {
+                  pixelRatio: exportScale,
+                  backgroundColor: this.artboard.bg || '#fbfaf8',
+                  width: this.artboard.w,
+                  height: this.artboard.h,
+                  canvasWidth: Math.round(this.artboard.w * exportScale),
+                  canvasHeight: Math.round(this.artboard.h * exportScale),
+                  style: {
+                    transform: 'none',
+                    transformOrigin: 'top left',
+                    width: `${this.artboard.w}px`,
+                    height: `${this.artboard.h}px`
+                  },
+                  filter: (node) => !node.classList?.contains('export-hidden')
+                });
+                usedEditorPreview = Boolean(blob);
+              } catch (error) {
+                console.warn('DOM export failed; falling back to canvas export.', error);
+              }
+            }
+
+            if (!blob) {
+              blob = await this.exportCanvasBlob(exportScale);
+            }
+
+            if (!blob) throw new Error('PNG blob was empty.');
+            this.downloadBlob(blob);
+            this.status = usedEditorPreview ? 'Exported annotated PNG from editor preview.' : 'Exported annotated PNG with canvas renderer.';
+          } catch (error) {
+            console.error(error);
+            this.status = 'Export failed. Try reloading the page and exporting again.';
+          } finally {
+            this.exporting = previousExporting;
+            this.drag = previousDrag;
+            this.placing = previousPlacing;
+          }
+        },
+
+        exportCanvasBlob(exportScale) {
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.round(this.artboard.w * exportScale);
+          canvas.height = Math.round(this.artboard.h * exportScale);
+          const ctx = canvas.getContext('2d');
+          ctx.scale(exportScale, exportScale);
+
+          this.drawExport(ctx);
+
+          return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+        },
+
+        downloadBlob(blob) {
+          this.downloadNamedBlob(blob, `${this.cleanDownloadBaseName()}-annotated.png`);
+        },
+
+        downloadNamedBlob(blob, filename) {
+          const link = document.createElement('a');
+          link.download = filename;
+          link.href = URL.createObjectURL(blob);
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        },
+
+        cleanDownloadBaseName() {
+          return (this.image?.name || 'screenshot')
+            .replace(/\.[^.]+$/, '')
+            .replace(/[^a-z0-9-_]+/gi, '-')
+            .replace(/-+/g, '-')
+            .replace(/^-|-$/g, '')
+            .toLowerCase() || 'screenshot';
+        },
+
+        drawExport(ctx) {
+          ctx.save();
+          ctx.fillStyle = this.artboard.bg || '#fbfaf8';
+          ctx.fillRect(0, 0, this.artboard.w, this.artboard.h);
+          if (this.settings.showGrid) {
+            ctx.strokeStyle = 'rgba(15,23,42,.05)';
+            ctx.lineWidth = 1;
+            for (let x = 0; x < this.artboard.w; x += 40) {
+              ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, this.artboard.h); ctx.stroke();
+            }
+            for (let y = 0; y < this.artboard.h; y += 40) {
+              ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(this.artboard.w, y); ctx.stroke();
+            }
+          }
+          ctx.restore();
+
+          this.drawHeading(ctx);
+          this.drawScreenshot(ctx);
+          this.annotations.forEach((item) => this.drawConnector(ctx, item));
+          this.annotations.forEach((item) => this.drawMarker(ctx, item));
+          this.annotations.forEach((item) => this.drawNote(ctx, item));
+        },
+
+        drawHeading(ctx) {
+          const x = this.screenshot.x;
+          let y = Math.max(42, this.screenshot.y - 154);
+          const maxWidth = Math.max(300, this.screenshot.w);
+
+          if (this.page.title) {
+            ctx.save();
+            ctx.fillStyle = '#111827';
+            ctx.font = '700 54px Georgia, "Times New Roman", serif';
+            ctx.textBaseline = 'top';
+            const lines = this.wrapLines(ctx, this.page.title, maxWidth, 2);
+            lines.forEach((line) => {
+              ctx.fillText(line, x, y);
+              y += 60;
+            });
+            ctx.restore();
+          }
+
+          if (this.page.subtitle) {
+            ctx.save();
+            ctx.fillStyle = '#475569';
+            ctx.font = '400 24px Arial, Helvetica, sans-serif';
+            ctx.textBaseline = 'top';
+            y += this.page.title ? 8 : 0;
+            const lines = this.wrapLines(ctx, this.page.subtitle, Math.min(maxWidth, 920), 3);
+            lines.forEach((line) => {
+              ctx.fillText(line, x, y);
+              y += 32;
+            });
+            ctx.restore();
+          }
+        },
+
+        drawScreenshot(ctx) {
+          const { x, y, w, h } = this.screenshot;
+          ctx.save();
+          if (this.settings.imageShadow) {
+            ctx.shadowColor = 'rgba(15, 23, 42, 0.18)';
+            ctx.shadowBlur = 80;
+            ctx.shadowOffsetY = 30;
+          }
+          ctx.fillStyle = '#ffffff';
+          this.roundRect(ctx, x, y, w, h, 24);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.save();
+          this.roundRect(ctx, x, y, w, h, 24);
+          ctx.clip();
+          ctx.drawImage(this.imageEl, x, y, w, h);
+          ctx.restore();
+
+          ctx.save();
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.12)';
+          ctx.lineWidth = 1;
+          this.roundRect(ctx, x, y, w, h, 24);
+          ctx.stroke();
+          ctx.restore();
+        },
+
+        drawConnector(ctx, item) {
+          if (item.connector === 'none') return;
+          const start = { x: item.markerX, y: item.markerY };
+          const end = this.connectorAnchor(item);
+          const type = item.connector || 'elbow';
+
+          ctx.save();
+          ctx.strokeStyle = '#111827';
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(start.x, start.y);
+
+          if (type === 'straight') {
+            ctx.lineTo(end.x, end.y);
+          } else if (type === 'curve') {
+            const dx = Math.max(60, Math.abs(end.x - start.x) * 0.55);
+            const dy = Math.max(60, Math.abs(end.y - start.y) * 0.35);
+            const c1x = start.x + (end.x >= start.x ? dx : -dx);
+            const c2x = end.x - (end.x >= start.x ? dx : -dx);
+            const c1y = start.y + (end.y >= start.y ? dy * 0.15 : -dy * 0.15);
+            const c2y = end.y - (end.y >= start.y ? dy * 0.15 : -dy * 0.15);
+            ctx.bezierCurveTo(c1x, c1y, c2x, c2y, end.x, end.y);
+          } else if (Math.abs(end.x - start.x) > Math.abs(end.y - start.y)) {
+            const midX = (start.x + end.x) / 2;
+            ctx.lineTo(midX, start.y);
+            ctx.lineTo(midX, end.y);
+            ctx.lineTo(end.x, end.y);
+          } else {
+            const midY = (start.y + end.y) / 2;
+            ctx.lineTo(start.x, midY);
+            ctx.lineTo(end.x, midY);
+            ctx.lineTo(end.x, end.y);
+          }
+
+          ctx.stroke();
+          ctx.restore();
+        },
+
+        drawMarker(ctx, item) {
+          if (item.markerStyle === 'none') return;
+          const numbered = item.markerStyle === 'numbered';
+          const r = numbered ? 15 : 8.5;
+          ctx.save();
+          ctx.fillStyle = '#111827';
+          ctx.beginPath();
+          ctx.arc(item.markerX, item.markerY, r, 0, Math.PI * 2);
+          ctx.fill();
+
+          if (numbered) {
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '700 14px Arial, Helvetica, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(String(item.number || ''), item.markerX, item.markerY + 0.5);
+          }
+          ctx.restore();
+        },
+
+        drawNote(ctx, item) {
+          const s = this.styleFor(item);
+          const x = item.boxX;
+          const y = item.boxY;
+          const w = item.boxW;
+          const h = item.boxH;
+          const titleSize = Number(item.titleSize) || 18;
+          const bodySize = Number(item.bodySize) || 15;
+          const badgeSize = Number(item.badgeSize) || 15;
+          const layout = this.noteTextLayout(item);
+
+          ctx.save();
+          ctx.shadowColor = s.shadow;
+          ctx.shadowBlur = 38;
+          ctx.shadowOffsetY = 18;
+          ctx.fillStyle = s.bg;
+          this.roundRect(ctx, x, y, w, h, 16);
+          ctx.fill();
+          ctx.restore();
+
+          ctx.save();
+          ctx.strokeStyle = s.border;
+          ctx.lineWidth = 1.4;
+          this.roundRect(ctx, x, y, w, h, 16);
+          ctx.stroke();
+
+          ctx.fillStyle = s.badge;
+          ctx.beginPath();
+          ctx.arc(x + 30, y + 30, 17, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = s.badgeText;
+          ctx.font = `700 ${badgeSize}px Arial, Helvetica, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(String(item.number || ''), x + 30, y + 30);
+
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = s.text;
+          ctx.font = `700 ${titleSize}px Arial, Helvetica, sans-serif`;
+          this.fillTextEllipsis(ctx, item.title || 'Feature title', layout.textX, layout.titleY, layout.maxTextWidth);
+
+          ctx.fillStyle = s.muted;
+          ctx.font = `400 ${bodySize}px Arial, Helvetica, sans-serif`;
+          const bodyLines = this.wrapLines(ctx, item.body || 'Add a short explanation.', layout.maxTextWidth, layout.bodyMaxLines);
+          let textY = layout.bodyY;
+          bodyLines.forEach((line) => {
+            ctx.fillText(line, layout.textX, textY);
+            textY += layout.bodyLineHeight;
+          });
+          ctx.restore();
+        },
+
+        noteTextLayout(item) {
+          const titleSize = Number(item.titleSize) || 18;
+          const bodySize = Number(item.bodySize) || 15;
+          const padding = 16;
+          const badge = 34;
+          const gap = 12;
+          const titleLineHeight = Math.round(titleSize * 1.15);
+          const bodyLineHeight = Math.round(bodySize * 1.35);
+          const titleY = item.boxY + padding;
+          const bodyY = titleY + titleLineHeight + 6;
+          const availableBodyHeight = Math.max(0, item.boxY + item.boxH - padding - bodyY);
+
+          return {
+            textX: item.boxX + padding + badge + gap,
+            maxTextWidth: Math.max(0, item.boxW - padding * 2 - badge - gap),
+            titleY,
+            bodyY,
+            bodyLineHeight,
+            bodyMaxLines: Math.max(1, Math.floor(availableBodyHeight / bodyLineHeight))
+          };
+        },
+
+        roundRect(ctx, x, y, w, h, r) {
+          const radius = Math.min(r, w / 2, h / 2);
+          ctx.beginPath();
+          ctx.moveTo(x + radius, y);
+          ctx.lineTo(x + w - radius, y);
+          ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+          ctx.lineTo(x + w, y + h - radius);
+          ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+          ctx.lineTo(x + radius, y + h);
+          ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+          ctx.lineTo(x, y + radius);
+          ctx.quadraticCurveTo(x, y, x + radius, y);
+          ctx.closePath();
+        },
+
+        wrapLines(ctx, text, maxWidth, maxLines = Infinity) {
+          const words = String(text || '').replace(/\s+/g, ' ').trim().split(' ').filter(Boolean);
+          if (!words.length) return [];
+          const lines = [];
+          let line = '';
+
+          words.forEach((word) => {
+            const test = line ? `${line} ${word}` : word;
+            if (ctx.measureText(test).width <= maxWidth) {
+              line = test;
+              return;
+            }
+            if (line) lines.push(line);
+            line = word;
+          });
+
+          if (line) lines.push(line);
+          if (lines.length > maxLines) {
+            const clipped = lines.slice(0, maxLines);
+            let last = clipped[clipped.length - 1] || '';
+            while (last.length && ctx.measureText(`${last}…`).width > maxWidth) {
+              last = last.slice(0, -1);
+            }
+            clipped[clipped.length - 1] = `${last.trim()}…`;
+            return clipped;
+          }
+          return lines;
+        },
+
+        fillTextEllipsis(ctx, text, x, y, maxWidth) {
+          let value = String(text || '');
+          if (ctx.measureText(value).width <= maxWidth) {
+            ctx.fillText(value, x, y);
+            return;
+          }
+          while (value.length && ctx.measureText(`${value}…`).width > maxWidth) {
+            value = value.slice(0, -1);
+          }
+          ctx.fillText(`${value.trim()}…`, x, y);
+        },
+
+        nextNumber() {
+          return (this.annotations.reduce((max, item) => Math.max(max, Number(item.number) || 0), 0) || 0) + 1;
+        },
+
+        makeId() {
+          if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+          return `a-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+        },
+
+        clamp(value, min, max) {
+          const n = Number(value);
+          if (Number.isNaN(n)) return min;
+          return Math.min(Math.max(n, min), max);
+        }
+      };
+    }
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/html-to-image@1.11.13/dist/html-to-image.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    html, body { height: 100%; }
+    input[type="range"] { accent-color: #111827; }
+  </style>
+</head>
+<body class="h-full bg-slate-100 text-slate-950 antialiased">
+  <div x-data="annotatorApp()" x-init="init()" @keydown.window="handleKeydown($event)" class="flex h-screen overflow-hidden">
+    <aside class="flex w-[390px] shrink-0 flex-col border-r border-slate-200 bg-white">
+      <div class="border-b border-slate-200 px-5 py-4">
+        <div class="flex items-start justify-between gap-3">
+          <div>
+            <h1 class="text-lg font-semibold tracking-tight">Screenshot Annotator</h1>
+            <p class="mt-1 text-sm leading-5 text-slate-500">Make feature callout images from app screenshots.</p>
+          </div>
+          <button type="button" @click="fitToScreen" class="rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50">Fit</button>
+        </div>
+      </div>
+
+      <div class="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+        <section class="rounded-2xl border border-dashed p-4 transition"
+          :class="dragOver ? 'border-slate-900 bg-slate-50' : 'border-slate-300 bg-white'"
+          @dragover.prevent="dragOver = true"
+          @dragleave.prevent="dragOver = false"
+          @drop.prevent="handleDrop($event)">
+          <label class="block cursor-pointer">
+            <input type="file" accept="image/*" class="hidden" @change="handleFileInput($event)">
+            <div class="flex items-center justify-between gap-3">
+              <div>
+                <p class="text-sm font-semibold">Upload screenshot</p>
+                <p class="mt-1 text-xs leading-5 text-slate-500">Drop, browse, or paste from clipboard.</p>
+              </div>
+              <span class="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white">Browse</span>
+            </div>
+          </label>
+          <template x-if="image">
+            <p class="mt-3 truncate rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600" x-text="`${image.name} • ${image.w}×${image.h}`"></p>
+          </template>
+        </section>
+
+        <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-semibold">Actions</h2>
+            <span class="text-xs text-slate-500" x-text="`${annotations.length} annotations`"></span>
+          </div>
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" @click="startPlacing" class="rounded-xl bg-slate-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-slate-800">Place annotation</button>
+            <button type="button" @click="addAnnotation" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold hover:bg-slate-50">Add centered</button>
+            <button type="button" @click="duplicateSelected" :disabled="!selectedItem" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Duplicate</button>
+            <button type="button" @click="deleteSelected" :disabled="!selectedItem" class="rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-rose-50">Delete</button>
+          </div>
+          <button type="button" @click="exportPng" :disabled="!canExport" class="w-full rounded-xl bg-emerald-600 px-3 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40 hover:bg-emerald-700">Export PNG</button>
+          <input x-ref="annotationImportInput" type="file" accept="application/json,.json" class="hidden" @change="handleAnnotationImport($event)">
+          <div class="grid grid-cols-2 gap-2">
+            <button type="button" @click="exportAnnotationsJson" :disabled="!canExportAnnotations" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Export JSON</button>
+            <button type="button" @click="triggerImportAnnotations" :disabled="!canImportAnnotations" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Import JSON</button>
+          </div>
+          <p class="rounded-xl bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600" x-text="status"></p>
+        </section>
+
+        <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
+          <h2 class="text-sm font-semibold">Page text</h2>
+          <label class="block space-y-1.5">
+            <span class="text-xs font-medium text-slate-500">Title</span>
+            <input x-model="page.title" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+          </label>
+          <label class="block space-y-1.5">
+            <span class="text-xs font-medium text-slate-500">Subtitle</span>
+            <textarea x-model="page.subtitle" rows="2" class="w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900"></textarea>
+          </label>
+        </section>
+
+        <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
+          <h2 class="text-sm font-semibold">Canvas</h2>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Side padding</span>
+              <input x-model.number="settings.padX" @change="applyPadding" type="number" min="0" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Top padding</span>
+              <input x-model.number="settings.padY" @change="applyPadding" type="number" min="0" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Background</span>
+              <input x-model="artboard.bg" type="color" class="h-10 w-full rounded-xl border border-slate-200 bg-white p-1">
+            </label>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Export scale</span>
+              <select x-model.number="settings.exportScale" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+                <option :value="1">1×</option>
+                <option :value="2">2×</option>
+                <option :value="3">3×</option>
+              </select>
+            </label>
+          </div>
+          <div class="space-y-2 pt-1">
+            <label class="flex items-center gap-2 text-sm"><input x-model="settings.imageShadow" type="checkbox" class="rounded border-slate-300"> Screenshot shadow</label>
+            <label class="flex items-center gap-2 text-sm"><input x-model="settings.lockMarkersToScreenshot" type="checkbox" class="rounded border-slate-300"> Keep markers inside screenshot</label>
+            <label class="flex items-center gap-2 text-sm"><input x-model="settings.showGrid" type="checkbox" class="rounded border-slate-300"> Show grid</label>
+          </div>
+          <div class="space-y-2 pt-1">
+            <div class="flex items-center justify-between text-xs text-slate-500"><span>Zoom</span><span x-text="`${Math.round(zoom * 100)}%`"></span></div>
+            <input x-model.number="zoom" type="range" min="0.12" max="1.35" step="0.01" class="w-full">
+          </div>
+        </section>
+
+        <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
+          <h2 class="text-sm font-semibold">Defaults for new annotations</h2>
+          <label class="block space-y-1.5">
+            <span class="text-xs font-medium text-slate-500">Connector</span>
+            <select x-model="settings.defaultConnector" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              <option value="elbow">Elbow line</option>
+              <option value="straight">Straight line</option>
+              <option value="curve">Curved line</option>
+              <option value="none">No line</option>
+            </select>
+          </label>
+          <label class="block space-y-1.5">
+            <span class="text-xs font-medium text-slate-500">Marker</span>
+            <select x-model="settings.defaultMarkerStyle" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              <option value="dot">Dot</option>
+              <option value="numbered">Numbered dot</option>
+              <option value="none">Hidden</option>
+            </select>
+          </label>
+          <div class="grid grid-cols-2 gap-3">
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Title size</span>
+              <input x-model.number="settings.defaultTitleSize" type="number" min="10" max="42" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Body size</span>
+              <input x-model.number="settings.defaultBodySize" type="number" min="9" max="32" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+          </div>
+        </section>
+
+        <template x-if="selectedItem">
+          <section class="space-y-3 rounded-2xl border border-slate-900 p-4">
+            <div class="flex items-center justify-between gap-3">
+              <h2 class="text-sm font-semibold">Selected annotation</h2>
+              <span class="rounded-full bg-slate-950 px-2.5 py-1 text-xs font-bold text-white" x-text="`#${selectedItem.number}`"></span>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Number</span>
+                <input x-model.number="selectedItem.number" type="number" min="1" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Style</span>
+                <select x-model="selectedItem.style" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+                  <option value="cream">Cream</option>
+                  <option value="white">White</option>
+                  <option value="dark">Dark</option>
+                  <option value="blue">Blue</option>
+                </select>
+              </label>
+            </div>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Title</span>
+              <input x-model="selectedItem.title" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Body</span>
+              <textarea x-model="selectedItem.body" rows="3" class="w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900"></textarea>
+            </label>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Connector</span>
+                <select x-model="selectedItem.connector" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+                  <option value="elbow">Elbow line</option>
+                  <option value="straight">Straight line</option>
+                  <option value="curve">Curved line</option>
+                  <option value="none">No line</option>
+                </select>
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Marker</span>
+                <select x-model="selectedItem.markerStyle" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+                  <option value="dot">Dot</option>
+                  <option value="numbered">Numbered dot</option>
+                  <option value="none">Hidden</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid grid-cols-3 gap-3">
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Title px</span>
+                <input x-model.number="selectedItem.titleSize" type="number" min="10" max="42" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Body px</span>
+                <input x-model.number="selectedItem.bodySize" type="number" min="9" max="32" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Badge px</span>
+                <input x-model.number="selectedItem.badgeSize" type="number" min="10" max="24" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between text-xs text-slate-500"><span>Note width</span><span x-text="`${Math.round(selectedItem.boxW)}px`"></span></div>
+              <input x-model.number="selectedItem.boxW" type="range" min="210" max="700" class="w-full">
+              <div class="flex items-center justify-between text-xs text-slate-500"><span>Note height</span><span x-text="`${Math.round(selectedItem.boxH)}px`"></span></div>
+              <input x-model.number="selectedItem.boxH" type="range" min="92" max="420" class="w-full">
+            </div>
+          </section>
+        </template>
+      </div>
+    </aside>
+
+    <main class="flex min-w-0 flex-1 flex-col">
+      <div class="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-3">
+        <div class="flex items-center gap-3">
+          <div class="h-2.5 w-2.5 rounded-full" :class="placing ? 'bg-amber-500' : 'bg-emerald-500'"></div>
+          <p class="text-sm text-slate-600" x-text="placing ? 'Placement mode: click a feature in the screenshot.' : 'Drag notes and markers directly on the canvas.'"></p>
+        </div>
+        <div class="flex items-center gap-2 text-xs text-slate-500">
+          <span>Esc cancels</span>
+          <span class="h-1 w-1 rounded-full bg-slate-300"></span>
+          <span>Delete removes selected</span>
+        </div>
+      </div>
+
+      <div x-ref="viewport" class="relative flex-1 overflow-auto p-8"
+        @pointermove.window="moveDrag($event)"
+        @pointerup.window="endDrag()"
+        @pointercancel.window="endDrag()">
+        <div class="mx-auto" :style="stageWrapStyle()">
+          <div x-ref="artboard" class="relative select-none rounded-[28px] shadow-sm ring-1 ring-black/5"
+            :class="placing ? 'cursor-crosshair' : 'cursor-default'"
+            :style="artboardStyle()"
+            @click="handleArtboardClick($event)">
+
+            <div class="absolute z-10" :style="headingPreviewStyle()">
+              <div class="font-serif text-[54px] font-bold leading-[1.05] tracking-tight text-slate-950" x-text="page.title"></div>
+              <div class="mt-3 max-w-[900px] text-[24px] leading-[1.35] text-slate-600" x-text="page.subtitle"></div>
+            </div>
+
+            <template x-if="!image">
+              <div class="absolute inset-0 flex items-center justify-center p-8">
+                <div class="max-w-md rounded-3xl border border-dashed border-slate-300 bg-white/75 p-8 text-center shadow-sm">
+                  <div class="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-white">↥</div>
+                  <h2 class="mt-4 text-xl font-semibold">Add a screenshot</h2>
+                  <p class="mt-2 text-sm leading-6 text-slate-500">Use the upload panel, drag an image here, or paste from your clipboard. After that, place callouts on the exact UI features.</p>
+                </div>
+              </div>
+            </template>
+
+            <template x-if="image">
+              <div class="absolute z-20 overflow-hidden rounded-[24px] bg-white ring-1 ring-slate-900/10 pointer-events-none" :style="screenshotStyle()">
+                <img :src="image.src" alt="Uploaded screenshot" class="h-full w-full object-fill" draggable="false">
+              </div>
+            </template>
+
+            <div class="absolute inset-0 z-30 pointer-events-none" x-html="connectorSvg()"></div>
+
+            <template x-for="a in annotations" :key="a.id">
+              <div class="contents">
+                <button type="button"
+                  x-show="a.markerStyle !== 'none'"
+                  class="absolute z-40 flex items-center justify-center rounded-full border-2 border-white text-[13px] font-bold leading-none pointer-events-auto"
+                  :style="markerCss(a)"
+                  @click.stop="selectAnnotation(a.id)"
+                  @pointerdown.stop="startDrag($event, 'marker', a)">
+                  <span x-show="a.markerStyle === 'numbered'" x-text="a.number"></span>
+                </button>
+
+                <article class="absolute z-50 rounded-2xl border px-4 py-4 pointer-events-auto"
+                  :style="noteCss(a)"
+                  @click.stop="selectAnnotation(a.id)"
+                  @pointerdown.stop="startDrag($event, 'box', a)">
+                  <div class="flex gap-3">
+                    <div class="grid shrink-0 place-items-center rounded-full font-bold leading-none" :style="badgeCss(a)" x-text="a.number"></div>
+                    <div class="min-w-0 flex-1">
+                      <div class="truncate font-bold" :style="noteTitleCss(a)" x-text="a.title"></div>
+                      <p class="overflow-hidden" :style="noteBodyCss(a)" x-text="a.body"></p>
+                    </div>
+                  </div>
+                  <button type="button" title="Resize" class="export-hidden absolute bottom-1.5 right-1.5 h-6 w-6 rounded-md text-slate-400 hover:bg-black/5 hover:text-slate-700"
+                    @click.stop
+                    @pointerdown.stop="startResize($event, a)">↘</button>
+                </article>
+              </div>
+            </template>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

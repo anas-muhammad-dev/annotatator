@@ -1,0 +1,135 @@
+{
+  "type": "screenshot-annotator-annotations",
+  "version": 1,
+  "exportedAt": "2026-05-10T00:00:00.000Z",
+  "source": {
+    "imageName": "CleanShot 2026-05-10 at 08.21.11@2x.jpg",
+    "screenshot": {
+      "w": 1715,
+      "h": 2644
+    }
+  },
+  "page": {
+    "title": "Lesson page: What\u2019s inside",
+    "subtitle": "Video lesson, written notes, dan alur belajar yang tetap jelas dalam satu halaman."
+  },
+  "artboard": {
+    "bg": "#fbfaf8"
+  },
+  "settings": {
+    "imageShadow": true,
+    "lockMarkersToScreenshot": true,
+    "showGrid": false,
+    "defaultTitleSize": 22,
+    "defaultBodySize": 17,
+    "defaultMarkerStyle": "dot",
+    "defaultConnector": "elbow"
+  },
+  "annotations": [
+    {
+      "number": 1,
+      "title": "Video + written lesson",
+      "body": "Belajar dari video, lalu review lagi lewat versi tulisan di bawahnya.",
+      "marker": {
+        "x": 0.995,
+        "y": 0.19
+      },
+      "box": {
+        "x": 0.955,
+        "y": 0.205,
+        "w": 310,
+        "h": 238
+      },
+      "titleSize": 22,
+      "bodySize": 17,
+      "badgeSize": 17,
+      "style": "cream",
+      "connector": "elbow",
+      "markerStyle": "dot"
+    },
+    {
+      "number": 2,
+      "title": "Course map",
+      "body": "Lihat urutan lesson dan progress langsung dari sidebar.",
+      "marker": {
+        "x": 0,
+        "y": 0.135
+      },
+      "box": {
+        "x": -0.131,
+        "y": 0.13,
+        "w": 330,
+        "h": 218
+      },
+      "titleSize": 22,
+      "bodySize": 17,
+      "badgeSize": 17,
+      "style": "cream",
+      "connector": "elbow",
+      "markerStyle": "dot"
+    },
+    {
+      "number": 3,
+      "title": "Structured lesson notes",
+      "body": "Penjelasan materi dibuat rapi, jadi enak dibaca ulang sebagai reference.",
+      "marker": {
+        "x": 0.995,
+        "y": 0.505
+      },
+      "box": {
+        "x": 0.955,
+        "y": 0.532,
+        "w": 310,
+        "h": 238
+      },
+      "titleSize": 22,
+      "bodySize": 17,
+      "badgeSize": 17,
+      "style": "cream",
+      "connector": "elbow",
+      "markerStyle": "dot"
+    },
+    {
+      "number": 4,
+      "title": "Reflection section",
+      "body": "Di bagian bawah lesson ada reflection prompts untuk bantu kamu mikir dan review pemahaman.",
+      "marker": {
+        "x": 0.805,
+        "y": 0.995
+      },
+      "box": {
+        "x": 0.235,
+        "y": 1.005,
+        "w": 720,
+        "h": 132
+      },
+      "titleSize": 20,
+      "bodySize": 16,
+      "badgeSize": 17,
+      "style": "cream",
+      "connector": "elbow",
+      "markerStyle": "dot"
+    },
+    {
+      "number": 5,
+      "title": "Clear learning flow",
+      "body": "Masuk lesson, belajar, baca ringkasan, lalu lanjut ke step berikutnya.",
+      "marker": {
+        "x": 0,
+        "y": 0.62
+      },
+      "box": {
+        "x": -0.127,
+        "y": 0.735,
+        "w": 310,
+        "h": 240
+      },
+      "titleSize": 22,
+      "bodySize": 17,
+      "badgeSize": 17,
+      "style": "cream",
+      "connector": "curve",
+      "markerStyle": "none"
+    }
+  ]
+}
