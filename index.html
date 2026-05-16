@@ -1183,76 +1183,6 @@
           </div>
         </section>
 
-        <template x-if="selectedItem">
-          <section class="space-y-3 rounded-2xl border border-slate-900 p-4">
-            <div class="flex items-center justify-between gap-3">
-              <h2 class="text-sm font-semibold">Selected annotation</h2>
-              <span class="rounded-full bg-slate-950 px-2.5 py-1 text-xs font-bold text-white" x-text="`#${selectedItem.number}`"></span>
-            </div>
-            <div class="grid grid-cols-2 gap-3">
-              <label class="block space-y-1.5">
-                <span class="text-xs font-medium text-slate-500">Number</span>
-                <input x-model.number="selectedItem.number" type="number" min="1" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-              </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-medium text-slate-500">Style</span>
-                <select x-model="selectedItem.style" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-                  <option value="cream">Cream</option>
-                  <option value="white">White</option>
-                  <option value="dark">Dark</option>
-                  <option value="blue">Blue</option>
-                </select>
-              </label>
-            </div>
-            <label class="block space-y-1.5">
-              <span class="text-xs font-medium text-slate-500">Title</span>
-              <input x-model="selectedItem.title" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-            </label>
-            <label class="block space-y-1.5">
-              <span class="text-xs font-medium text-slate-500">Body</span>
-              <textarea x-model="selectedItem.body" rows="3" class="w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900"></textarea>
-            </label>
-            <div class="grid grid-cols-2 gap-3">
-              <label class="block space-y-1.5">
-                <span class="text-xs font-medium text-slate-500">Connector</span>
-                <select x-model="selectedItem.connector" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-                  <option value="elbow">Elbow line</option>
-                  <option value="straight">Straight line</option>
-                  <option value="curve">Curved line</option>
-                  <option value="none">No line</option>
-                </select>
-              </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-medium text-slate-500">Marker</span>
-                <select x-model="selectedItem.markerStyle" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-                  <option value="dot">Dot</option>
-                  <option value="numbered">Numbered dot</option>
-                  <option value="none">Hidden</option>
-                </select>
-              </label>
-            </div>
-            <div class="grid grid-cols-3 gap-3">
-              <label class="block space-y-1.5">
-                <span class="text-xs font-medium text-slate-500">Title px</span>
-                <input x-model.number="selectedItem.titleSize" type="number" min="10" max="42" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-              </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-medium text-slate-500">Body px</span>
-                <input x-model.number="selectedItem.bodySize" type="number" min="9" max="32" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-              </label>
-              <label class="block space-y-1.5">
-                <span class="text-xs font-medium text-slate-500">Badge px</span>
-                <input x-model.number="selectedItem.badgeSize" type="number" min="10" max="24" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
-              </label>
-            </div>
-            <div class="space-y-2">
-              <div class="flex items-center justify-between text-xs text-slate-500"><span>Note width</span><span x-text="`${Math.round(selectedItem.boxW)}px`"></span></div>
-              <input x-model.number="selectedItem.boxW" type="range" min="210" max="700" class="w-full">
-              <div class="flex items-center justify-between text-xs text-slate-500"><span>Note height</span><span x-text="`${Math.round(selectedItem.boxH)}px`"></span></div>
-              <input x-model.number="selectedItem.boxH" type="range" min="92" max="420" class="w-full">
-            </div>
-          </section>
-        </template>
       </div>
     </aside>
 
@@ -1334,6 +1264,97 @@
         </div>
       </div>
     </main>
+
+    <aside class="flex w-[390px] shrink-0 flex-col border-l border-slate-200 bg-white">
+      <div class="border-b border-slate-200 px-5 py-4">
+        <div class="flex items-center justify-between gap-3">
+          <div>
+            <h2 class="text-lg font-semibold tracking-tight">Annotation editor</h2>
+            <p class="mt-1 text-sm leading-5 text-slate-500">Edit the selected callout.</p>
+          </div>
+          <template x-if="selectedItem">
+            <span class="rounded-full bg-slate-950 px-2.5 py-1 text-xs font-bold text-white" x-text="`#${selectedItem.number}`"></span>
+          </template>
+        </div>
+      </div>
+
+      <div class="flex-1 overflow-y-auto px-5 py-5">
+        <template x-if="!selectedItem">
+          <section class="rounded-2xl border border-dashed border-slate-300 p-5 text-center">
+            <div class="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-slate-100 text-lg font-semibold text-slate-500">#</div>
+            <h3 class="mt-4 text-sm font-semibold">Select an annotation</h3>
+            <p class="mt-2 text-sm leading-6 text-slate-500">Click a note or marker on the canvas to edit its text, style, connector, marker, and sizing.</p>
+          </section>
+        </template>
+
+        <template x-if="selectedItem">
+          <section class="space-y-3 rounded-2xl border border-slate-900 p-4">
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Number</span>
+                <input x-model.number="selectedItem.number" type="number" min="1" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Style</span>
+                <select x-model="selectedItem.style" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+                  <option value="cream">Cream</option>
+                  <option value="white">White</option>
+                  <option value="dark">Dark</option>
+                  <option value="blue">Blue</option>
+                </select>
+              </label>
+            </div>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Title</span>
+              <input x-model="selectedItem.title" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+            </label>
+            <label class="block space-y-1.5">
+              <span class="text-xs font-medium text-slate-500">Body</span>
+              <textarea x-model="selectedItem.body" rows="3" class="w-full resize-none rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900"></textarea>
+            </label>
+            <div class="grid grid-cols-2 gap-3">
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Connector</span>
+                <select x-model="selectedItem.connector" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+                  <option value="elbow">Elbow line</option>
+                  <option value="straight">Straight line</option>
+                  <option value="curve">Curved line</option>
+                  <option value="none">No line</option>
+                </select>
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Marker</span>
+                <select x-model="selectedItem.markerStyle" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+                  <option value="dot">Dot</option>
+                  <option value="numbered">Numbered dot</option>
+                  <option value="none">Hidden</option>
+                </select>
+              </label>
+            </div>
+            <div class="grid grid-cols-3 gap-3">
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Title px</span>
+                <input x-model.number="selectedItem.titleSize" type="number" min="10" max="42" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Body px</span>
+                <input x-model.number="selectedItem.bodySize" type="number" min="9" max="32" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+              <label class="block space-y-1.5">
+                <span class="text-xs font-medium text-slate-500">Badge px</span>
+                <input x-model.number="selectedItem.badgeSize" type="number" min="10" max="24" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
+              </label>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between text-xs text-slate-500"><span>Note width</span><span x-text="`${Math.round(selectedItem.boxW)}px`"></span></div>
+              <input x-model.number="selectedItem.boxW" type="range" min="210" max="700" class="w-full">
+              <div class="flex items-center justify-between text-xs text-slate-500"><span>Note height</span><span x-text="`${Math.round(selectedItem.boxH)}px`"></span></div>
+              <input x-model.number="selectedItem.boxH" type="range" min="92" max="420" class="w-full">
+            </div>
+          </section>
+        </template>
+      </div>
+    </aside>
   </div>
 </body>
 </html>
