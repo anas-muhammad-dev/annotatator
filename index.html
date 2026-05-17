@@ -1517,12 +1517,106 @@
     [x-cloak] { display: none !important; }
     html, body { height: 100%; }
     input[type="range"] { accent-color: #111827; }
+
+    .mobile-unavailable {
+      display: none;
+    }
+
+    .side-panel {
+      width: clamp(300px, 24vw, 360px);
+      font-size: 0.875rem;
+    }
+
+    .side-panel h1,
+    .side-panel h2 {
+      font-size: 1rem;
+      line-height: 1.35;
+    }
+
+    .side-panel h3,
+    .side-panel .section-title,
+    .side-panel .control-title {
+      font-size: 0.8125rem;
+      line-height: 1.35;
+    }
+
+    .side-panel .panel-header {
+      padding: 0.875rem 1rem;
+    }
+
+    .side-panel .panel-scroll {
+      padding: 1rem;
+      row-gap: 1rem;
+    }
+
+    .side-panel section {
+      border-radius: 0.875rem;
+      padding: 0.875rem;
+    }
+
+    .side-panel input:not([type="range"]):not([type="color"]),
+    .side-panel textarea,
+    .side-panel select {
+      border-radius: 0.75rem;
+      font-size: 0.8125rem;
+      padding: 0.5rem 0.625rem;
+    }
+
+    .side-panel button,
+    .side-panel [role="button"] {
+      font-size: 0.8125rem;
+    }
+
+    .side-panel .compact-button {
+      border-radius: 0.75rem;
+      padding: 0.625rem 0.75rem;
+    }
+
+    @media (max-width: 1180px) {
+      .desktop-shortcuts {
+        display: none;
+      }
+    }
+
+    @media (max-width: 1023px) {
+      body {
+        overflow: hidden;
+      }
+
+      .app-shell {
+        display: none !important;
+      }
+
+      .mobile-unavailable {
+        display: flex;
+        position: fixed;
+        inset: 0;
+        align-items: center;
+        justify-content: center;
+        padding: 1.5rem;
+        overflow: auto;
+      }
+
+      .mobile-unavailable-card {
+        box-sizing: border-box;
+        width: min(100%, calc(100vw - 3rem));
+        max-width: 24rem;
+      }
+    }
   </style>
 </head>
 <body class="h-full bg-slate-100 text-slate-950 antialiased">
-  <div x-data="annotatorApp()" x-init="init()" @keydown.window="handleKeydown($event)" class="flex h-screen overflow-hidden">
-    <aside class="flex w-[390px] shrink-0 flex-col border-r border-slate-200 bg-white">
-      <div class="border-b border-slate-200 px-5 py-4">
+  <div class="mobile-unavailable">
+    <section class="mobile-unavailable-card rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+      <div class="mx-auto grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-lg font-semibold text-slate-600">↔</div>
+      <h1 class="mt-4 text-lg font-semibold tracking-tight">Use a desktop screen</h1>
+      <p class="mt-2 text-sm leading-6 text-slate-500">Screenshot Annotator needs a larger workspace for sidebars, drag handles, and canvas editing. Open it on desktop or a wider screen.</p>
+    </section>
+  </div>
+
+  <div x-data="annotatorApp()" x-init="init()" @keydown.window="handleKeydown($event)" class="app-shell flex h-screen overflow-hidden">
+    <aside class="side-panel flex shrink-0 flex-col border-r border-slate-200 bg-white">
+      <div class="panel-header border-b border-slate-200 px-5 py-4">
         <div class="flex items-start justify-between gap-3">
           <div>
             <h1 class="text-lg font-semibold tracking-tight">Screenshot Annotator</h1>
@@ -1532,7 +1626,7 @@
         </div>
       </div>
 
-      <div class="flex-1 space-y-5 overflow-y-auto px-5 py-5">
+      <div class="panel-scroll flex-1 space-y-5 overflow-y-auto px-5 py-5">
         <section class="rounded-2xl border border-dashed p-4 transition"
           :class="dragOver ? 'border-slate-900 bg-slate-50' : 'border-slate-300 bg-white'"
           @dragover.prevent="dragOver = true"
@@ -1542,7 +1636,7 @@
             <input type="file" accept="image/*" class="hidden" @change="handleFileInput($event)">
             <div class="flex items-center justify-between gap-3">
               <div>
-                <p class="text-sm font-semibold">Upload screenshot</p>
+                <p class="control-title text-sm font-semibold">Upload screenshot</p>
                 <p class="mt-1 text-xs leading-5 text-slate-500">Drop, browse, or paste from clipboard.</p>
               </div>
               <span class="rounded-xl bg-slate-950 px-3 py-2 text-xs font-bold text-white">Browse</span>
@@ -1555,27 +1649,27 @@
 
         <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
           <div class="flex items-center justify-between">
-            <h2 class="text-sm font-semibold">Actions</h2>
+            <h2 class="section-title text-sm font-semibold">Actions</h2>
             <span class="text-xs text-slate-500" x-text="`${annotations.length} annotations · ${zoomCallouts.length} zooms`"></span>
           </div>
           <div class="grid grid-cols-2 gap-2">
-            <button type="button" @click="startPlacing" class="rounded-xl bg-slate-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-slate-800">Place annotation</button>
-            <button type="button" @click="startPlacingZoom" class="rounded-xl bg-sky-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-sky-700">Place zoom</button>
-            <button type="button" @click="addAnnotation" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold hover:bg-slate-50">Add centered</button>
-            <button type="button" @click="duplicateSelected" :disabled="!selectedItem" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Duplicate</button>
-            <button type="button" @click="deleteSelected" :disabled="!selectedItem" class="rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-rose-50">Delete</button>
+            <button type="button" @click="startPlacing" class="compact-button rounded-xl bg-slate-950 px-3 py-2.5 text-sm font-bold text-white hover:bg-slate-800">Place annotation</button>
+            <button type="button" @click="startPlacingZoom" class="compact-button rounded-xl bg-sky-600 px-3 py-2.5 text-sm font-bold text-white hover:bg-sky-700">Place zoom</button>
+            <button type="button" @click="addAnnotation" class="compact-button rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold hover:bg-slate-50">Add centered</button>
+            <button type="button" @click="duplicateSelected" :disabled="!selectedItem" class="compact-button rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Duplicate</button>
+            <button type="button" @click="deleteSelected" :disabled="!selectedItem" class="compact-button rounded-xl border border-rose-200 px-3 py-2.5 text-sm font-semibold text-rose-700 disabled:cursor-not-allowed disabled:opacity-40 hover:bg-rose-50">Delete</button>
           </div>
-          <button type="button" @click="exportPng" :disabled="!canExport" class="w-full rounded-xl bg-emerald-600 px-3 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40 hover:bg-emerald-700">Export PNG</button>
+          <button type="button" @click="exportPng" :disabled="!canExport" class="compact-button w-full rounded-xl bg-emerald-600 px-3 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-40 hover:bg-emerald-700">Export PNG</button>
           <input x-ref="annotationImportInput" type="file" accept="application/json,.json" class="hidden" @change="handleAnnotationImport($event)">
           <div class="grid grid-cols-2 gap-2">
-            <button type="button" @click="exportAnnotationsJson" :disabled="!canExportAnnotations" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Export JSON</button>
-            <button type="button" @click="triggerImportAnnotations" :disabled="!canImportAnnotations" class="rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Import JSON</button>
+            <button type="button" @click="exportAnnotationsJson" :disabled="!canExportAnnotations" class="compact-button rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Export JSON</button>
+            <button type="button" @click="triggerImportAnnotations" :disabled="!canImportAnnotations" class="compact-button rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-40 hover:bg-slate-50">Import JSON</button>
           </div>
           <p class="rounded-xl bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600" x-text="status"></p>
         </section>
 
         <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
-          <h2 class="text-sm font-semibold">Page text</h2>
+          <h2 class="section-title text-sm font-semibold">Page text</h2>
           <label class="block space-y-1.5">
             <span class="text-xs font-medium text-slate-500">Title</span>
             <input x-model="page.title" type="text" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
@@ -1607,7 +1701,7 @@
         </section>
 
         <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
-          <h2 class="text-sm font-semibold">Canvas</h2>
+          <h2 class="section-title text-sm font-semibold">Canvas</h2>
           <div class="grid grid-cols-2 gap-3">
             <label class="block space-y-1.5">
               <span class="text-xs font-medium text-slate-500">Side padding</span>
@@ -1642,7 +1736,7 @@
         </section>
 
         <section class="space-y-3 rounded-2xl border border-slate-200 p-4">
-          <h2 class="text-sm font-semibold">Defaults for new annotations</h2>
+          <h2 class="section-title text-sm font-semibold">Defaults for new annotations</h2>
           <label class="block space-y-1.5">
             <span class="text-xs font-medium text-slate-500">Connector</span>
             <select x-model="settings.defaultConnector" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-slate-900">
@@ -1686,7 +1780,7 @@
           <div class="h-2.5 w-2.5 rounded-full" :class="placing ? 'bg-amber-500' : 'bg-emerald-500'"></div>
           <p class="text-sm text-slate-600" x-text="placing ? 'Placement mode: click a feature in the screenshot.' : (placingZoom ? 'Zoom mode: drag a source area on the screenshot.' : 'Drag notes, markers, and zoom callouts directly on the canvas.')"></p>
         </div>
-        <div class="flex items-center gap-2 text-xs text-slate-500">
+        <div class="desktop-shortcuts flex items-center gap-2 text-xs text-slate-500">
           <span>Esc cancels</span>
           <span class="h-1 w-1 rounded-full bg-slate-300"></span>
           <span>Delete removes selected</span>
@@ -1786,8 +1880,8 @@
       </div>
     </main>
 
-    <aside class="flex w-[390px] shrink-0 flex-col border-l border-slate-200 bg-white">
-      <div class="border-b border-slate-200 px-5 py-4">
+    <aside class="side-panel flex shrink-0 flex-col border-l border-slate-200 bg-white">
+      <div class="panel-header border-b border-slate-200 px-5 py-4">
         <div class="flex items-center justify-between gap-3">
           <div>
             <h2 class="text-lg font-semibold tracking-tight">Selection editor</h2>
@@ -1802,11 +1896,11 @@
         </div>
       </div>
 
-      <div class="flex-1 overflow-y-auto px-5 py-5">
+      <div class="panel-scroll flex-1 overflow-y-auto px-5 py-5">
         <template x-if="!selectedItem">
           <section class="rounded-2xl border border-dashed border-slate-300 p-5 text-center">
             <div class="mx-auto grid h-11 w-11 place-items-center rounded-2xl bg-slate-100 text-lg font-semibold text-slate-500">#</div>
-            <h3 class="mt-4 text-sm font-semibold">Select an object</h3>
+            <h3 class="control-title mt-4 text-sm font-semibold">Select an object</h3>
             <p class="mt-2 text-sm leading-6 text-slate-500">Click an annotation, marker, source outline, or zoom preview to edit it.</p>
           </section>
         </template>
@@ -1881,7 +1975,7 @@
         <template x-if="selectedZoomCallout">
           <section class="space-y-4 rounded-2xl border border-sky-600 p-4">
             <div>
-              <h3 class="text-sm font-semibold">Zoom callout</h3>
+              <h3 class="control-title text-sm font-semibold">Zoom callout</h3>
               <p class="mt-1 text-xs leading-5 text-slate-500">Adjust the magnification or drag the source outline and preview on the canvas.</p>
             </div>
             <label class="block space-y-2">
