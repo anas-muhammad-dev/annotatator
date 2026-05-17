@@ -213,3 +213,37 @@ test('page heading uses system font by default and configurable sizes in canvas 
   assert.match(fonts[1], /^400 28px/);
   assert.match(fonts[1], /system-ui/);
 });
+
+test('removing the screenshot clears loaded image state and work tied to it', () => {
+  const app = loadAnnotatorApp();
+  app.image = { src: 'data:image/png;base64,abc', name: 'screen.png', w: 900, h: 500 };
+  app.imageEl = { naturalWidth: 900, naturalHeight: 500 };
+  app.screenshot = { x: 120, y: 80, w: 900, h: 500 };
+  app.artboard = { w: 1140, h: 660, bg: '#fbfaf8' };
+  app.annotations = [{ id: 'a-1' }];
+  app.zoomCallouts = [{ id: 'z-1' }];
+  app.selectedId = 'a-1';
+  app.selectedKind = 'annotation';
+  app.placing = true;
+  app.placingZoom = true;
+  app.zoomDraft = { sourceX: 1 };
+  app.drag = { type: 'box' };
+
+  app.removeScreenshot();
+
+  assert.equal(app.image, null);
+  assert.equal(app.imageEl, null);
+  assert.equal(app.canExport, false);
+  assert.equal(app.canImportAnnotations, false);
+  assert.deepEqual(plain(app.annotations), []);
+  assert.deepEqual(plain(app.zoomCallouts), []);
+  assert.equal(app.selectedId, null);
+  assert.equal(app.selectedKind, null);
+  assert.equal(app.placing, false);
+  assert.equal(app.placingZoom, false);
+  assert.equal(app.zoomDraft, null);
+  assert.equal(app.drag, null);
+  assert.deepEqual(plain(app.screenshot), { x: 240, y: 230, w: 820, h: 460 });
+  assert.deepEqual(plain(app.artboard), { w: 1280, h: 860, bg: '#fbfaf8' });
+  assert.match(app.status, /Screenshot removed/);
+});
